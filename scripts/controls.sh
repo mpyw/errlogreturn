@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+# Seeds known bugs one at a time and requires a check to catch each one.
+# A check that still passes with its bug seeded proves nothing, so this
+# fails when one does, or when a bug no longer applies to the code.
+#
+# It runs the analyzer's code, through the tests. Run it where that is
+# allowed. It needs the Lean model built: cd proof && lake build.
+
+set -uo pipefail
+cd "$(dirname "$0")/.."
+
+export ELR_LEAN_MODEL="$PWD/proof/.lake/build/bin/elrmodel"
+failed=0
+
+# ELR_CONTROLS_SHARD=k/n runs only the controls whose place in this file
+# is k modulo n, counting from 1, so n runs, one per k, run each control
+# once. Each control edits a file in place, so shards run in parallel
+# only in checkouts of their own, as CI's jobs are. Unset, all run.
+shard=${ELR_CONTROLS_SHARD:-1/1}
+if ! [[ $shard =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] || [ "${BASH_REMATCH[1]}" -gt "${BASH_REMATCH[2]}" ]; then
+    echo "ELR_CONTROLS_SHARD is $shard, not k/n with 1 <= k <= n, such as 2/4" >&2
+    exit 2
+fi
+shard_k=${BASH_REMATCH[1]} shard_n=${BASH_REMATCH[2]}
+place=0 ran=0
+
+# control [--lean] <name> <file> <perl substitution> <command that must fail>
+#
+# With --lean, the bug is in the Lean model. elrmodel is built with it,
+# and the bug must still build, so that the command catches it, not lake
+# build. Then elrmodel is built again from the restored file, so that
+# later controls run the real model.
+control() {
+    place=$((place + 1))
+    if [ $(((place - 1) % shard_n + 1)) -ne "$shard_k" ]; then
+        return
+    fi
+    ran=$((ran + 1))
+    local lean=false
+    if [ "$1" = --lean ]; then
+        lean=true
+        shift
+    fi
+    local name="$1" file="$2" subst="$3"
+    shift 3
+    if [ ! -f "$file" ]; then
+        echo "BROKEN $name: no file $file"
+        failed=1
+        return
+    fi
+    local backup
+    backup=$(mktemp)
+    cp "$file" "$backup"
+    perl -0pi -e "$subst" "$file"
+    if cmp -s "$file" "$backup"; then
+        echo "INCONCLUSIVE $name: the bug no longer applies to $file"
+        failed=1
+    elif $lean && ! rebuild_lean; then
+        echo "BROKEN $name: the Lean model doesn't build with the bug, so lake build catches it, not the check"
+        failed=1
+    elif "$@" >/dev/null 2>&1; then
+        echo "MISSED $name: the check passed with the bug seeded"
+        failed=1
+    else
+        echo "caught $name"
+    fi
+    cp "$backup" "$file"
+    rm -f "$backup"
+    if $lean && ! rebuild_lean; then
+        echo "BROKEN $name: the Lean model doesn't build once $file is restored"
+        failed=1
+    fi
+}
+
+rebuild_lean() { (cd proof && lake build elrmodel >/dev/null 2>&1); }
+
+# The walk resolves the φ-nodes of a block it enters to the edge it came in on
+# (checkWalk.enter). Each of these bugs makes it resolve them wrong, or not.
+control "a merge entered after the log takes the first edge" internal/check.go \
+    's/w\.phis\[phi\] = phi\.Edges\[pred\]\n/w.phis[phi] = phi.Edges[0]\n/' \
+    go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+control "a merge entered after the log is not resolved" internal/check.go \
+    's/if pred >= 0 && pred < len\(phi\.Edges\) \{/if false \&\& pred >= 0 \&\& pred < len(phi.Edges) {/' \
+    go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+# A merge the walk has not entered stands for itself (walker.visit). The
+# rejected rule expanded it to all of its edges: Phi.expand_unsound.
+control "a merge the walk has not entered stands for all its edges" internal/walker.go \
+    's/case w\.expand:/case w.expand || w.must == nil:/' \
+    go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+# The return is read through the merges the walk resolved, and the walk
+# follows every edge of a branch, and a block it entered again for another
+# state of what was logged is not skipped (checkSeen).
+control "a return is read without the resolved merges" internal/check.go \
+    's/(c\.walkerErrs\(fn, \[\]ssa\.Value\{r\}, ret, )phis(, via, along\))/${1}nil${2}/' \
+    go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+control "the walk follows only the first edge of a branch" internal/check.go \
+    's/for _, s := range cond\.Succs\(b, w\.phis, known\) \{/for _, s := range cond.Succs(b, w.phis, known)[:min(1, len(b.Succs))] {/' \
+    go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+control "a block is seen once whatever the path has done" internal/check.go \
+    's/return checkSeen\{b: s, hash: h\}/return checkSeen{b: s}/' \
+    go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+control "a return after the log in its own block is skipped" internal/check.go \
+    's/for _, in := range b\.Instrs\[from:\] \{\n\t\tret, ok := in\.\(\*ssa\.Return\)/for _, in := range b.Instrs[from+1:] {\n\t\tret, ok := in.(*ssa.Return)/' \
+    go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+# The proofs hold for any text Main.lean prints, so only the differential
+# test sees a bug in it: the floors count what it prints, and the test
+# holds each return and each log call to the analyzer's.
+control --lean "the Lean model's rejected rule reports nothing" proof/Main.lean \
+    's/\("expand", toJson \(P\.expandReports\.map siteJson\)\)/("expand", toJson ([] : List Json))/' \
+    go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+control --lean "the Lean model names the log's block as the return's" proof/Main.lean \
+    's/\("ret", toJson r\.ret\)/("ret", toJson r.site.1)/' \
+    go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+control --lean "the Lean model numbers the log calls of a block from 1" proof/Main.lean \
+    's/\("site", siteJson r\.site\)/("site", siteJson (r.site.1, r.site.2 + 1))/' \
+    go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+control --lean "the Lean model counts no edge of a merge" proof/Main.lean \
+    's/\(\(P\.phiAny x\)\.map \(·\.edges\.length\)\)\.getD 0/(0 : Nat)/' \
+    go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+
+echo
+if [ "$ran" -eq 0 ]; then
+    echo "no control ran in shard $shard" >&2
+    exit 2
+fi
+if [ "$failed" -ne 0 ]; then
+    echo "$ran controls ran, and at least one is not caught"
+    exit 1
+fi
+echo "all $ran controls caught"
