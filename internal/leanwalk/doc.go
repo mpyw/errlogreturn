@@ -1,0 +1,12 @@
+// Package leanwalk holds the analyzer's forward path walk to its Lean model.
+//
+// Its test, built with the leanmodel tag, generates random Go functions,
+// runs the analyzer on them, and runs the Lean model, proof/Main.lean, on the
+// SSA that Go built for each. Both must report the same log calls. The test
+// needs ELR_LEAN_MODEL set to the built elrmodel binary:
+//
+//	ELR_LEAN_MODEL=proof/.lake/build/bin/elrmodel go test -tags leanmodel ./internal/leanwalk
+//
+// ELR_LEAN_SEED and ELR_LEAN_PROGRAMS pick the programs and how many there
+// are.
+package leanwalk

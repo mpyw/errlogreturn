@@ -33,3 +33,15 @@ Each models the rule that the matching proved spec replaced. Each holds one `rea
 ```
 
 The script reads each verdict from `fslc`'s JSON, never from its exit code. The proved specs must be `proved` under induction. The four replaced rules have no invariant left to prove, so they run as a bounded check to depth 8, and must be `verified`. An unwitnessed reachable makes that run fail. A spec in the directory that is named in neither list fails the run.
+
+## Proved for every program
+
+A spec checks one program. [`proof/`](../proof) proves the same rules for every program of its model, in Lean: the graphs with no cycle, each φ-node with any number of edges, merges inside merges. The specs stay as the picture of each rule.
+
+| Spec | Lean theorem | File |
+| --- | --- | --- |
+| `phi_identity.fsl` | `sound`: a report holds on every run that reaches the log call. `identity_misses`: the report it gives up | `Sound.lean`, `Phi.lean` |
+| `phi_expand.fsl` | `expand_unsound`: the rule reports a log call whose run returns another error | `Phi.lean` |
+| `must_log.fsl` | `mustLogs_sound`: every run that reaches a return has logged what the summary says. `merge_any_edge_unsound`: the `Merged` shape | `MustLog.lean` |
+| `must_log_may.fsl` | `may_unsound`: a log on one path of two | `MustLog.lean` |
+| `fresh_value*.fsl`, `loop_exit*.fsl` | Not yet: the model has no cycle. Loops are the next step of [#55](https://github.com/mpyw/errlogreturn/issues/55) | |

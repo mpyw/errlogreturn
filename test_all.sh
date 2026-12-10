@@ -31,6 +31,10 @@ run_test "declscope" declscope ./...
 # errlogreturn is held to its own rule.
 run_test "dogfood" go run ./cmd/errlogreturn ./...
 run_test "spec" ./spec/verify.sh
+# The proofs, and the analyzer against the Lean model. scripts/controls.sh,
+# which seeds a bug in each and edits files in place, is left to CI.
+run_test "proof" ./proof/verify.sh
+run_test "leanmodel" env ELR_LEAN_MODEL="$PWD/proof/.lake/build/bin/elrmodel" go test -tags leanmodel -count=1 ./...
 # The engine is held near full coverage. What is left are guards that no
 # input reaches, listed in design/implementation.md.
 run_test "coverage" ./coverage.sh
