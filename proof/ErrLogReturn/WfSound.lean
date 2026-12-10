@@ -98,7 +98,7 @@ theorem definedAt_spec {x : ValId} {t : BlockId} (h : P.definedAt x t = true) :
     exact ⟨q, blk, hb, hx, Prog.domB_sound h⟩
 
 theorem wfB_sound (h : P.wfB = true) : WF P := by
-  unfold Prog.wfB at h
+  unfold Prog.wfB Prog.wfCore at h
   simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at h
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hn, hed⟩, hre⟩, _⟩, hen⟩, hph⟩, hun⟩, _⟩, hus⟩, hsc⟩ := h
   have hn' : 0 < P.n := Nat.pos_of_ne_zero hn

@@ -116,10 +116,14 @@ def Prog.checkScc (P : Prog) : Bool :=
           | some blk' =>
             !(blk'.phis.any (·.dst == e.2)) || P.cannotReach q t || P.cannotReach t q
 
-/-- The program is well-formed. -/
-def Prog.wfB (P : Prog) : Bool :=
+/-- Everything `wfB` decides but `checkScc`: the checks of a program whose φ-nodes may read
+a φ-node of a block on a cycle with their own. `swap_unsound` (Fresh.lean) is such a program. -/
+def Prog.wfCore (P : Prog) : Bool :=
   P.n != 0 && P.checkEdges && P.checkReach && P.checkBranch && P.checkEntry
-    && P.checkPhis && P.checkUnique && P.checkOrder && P.checkUses && P.checkScc
+    && P.checkPhis && P.checkUnique && P.checkOrder && P.checkUses
+
+/-- The program is well-formed. -/
+def Prog.wfB (P : Prog) : Bool := P.wfCore && P.checkScc
 
 /-- The first check a program fails, in words, for a generator to print. -/
 def Prog.wfError (P : Prog) : Option String :=

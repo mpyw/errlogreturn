@@ -102,9 +102,29 @@ control "a block is seen once whatever the path has done" internal/check.go \
 control "a return after the log in its own block is skipped" internal/check.go \
     's/for _, in := range b\.Instrs\[from:\] \{\n\t\tret, ok := in\.\(\*ssa\.Return\)/for _, in := range b.Instrs[from+1:] {\n\t\tret, ok := in.(*ssa.Return)/' \
     go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+# A block entered again around a loop defines its values afresh, and the
+# error a call returns in the next iteration is not the one logged in this
+# one (checkShares, the fresh argument): Fresh.fresh_new, and the rejected
+# rule of Fresh.naive_unsound.
+control "a value defined again around a loop is taken for the one logged" internal/check.go \
+    's/got, fresh := w\.logged, w\.prev\n/got, fresh := w.logged, map[*ssa.BasicBlock]*ssa.BasicBlock(nil)\n/' \
+    go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+# A path enters a block once. Round a loop, the fresh-value rule has already
+# judged it.
+control "the walk enters a block it has entered" internal/check.go \
+    's/if _, again := w\.prev\[s\]; again \|\| s == w\.logBlock \{/if s == w.logBlock {/' \
+    go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+# Floors: a generator that stops writing a shape fails the test, instead of
+# passing it by not trying.
+control "the generator writes no loop" internal/leanwalk/gen_test.go \
+    's/if depth < g\.depth && g\.loops < 2 \{/if false {/; s/case g\.genPick\(22\):\n\t\tf\.body = append\(f\.body, g\.genLoopMotif\(\)\.\.\.\)/case false:\n\t\tf.body = append(f.body, g.genLoopMotif()...)/' \
+    go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
 # The proofs hold for any text Main.lean prints, so only the differential
 # test sees a bug in it: the floors count what it prints, and the test
 # holds each return and each log call to the analyzer's.
+control --lean "the Lean model reports with the rejected rule that compares SSA values alone" proof/Main.lean \
+    's/\("reports", toJson \(P\.reports\.map/("reports", toJson ((P.reportsWith false).map/' \
+    go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
 control --lean "the Lean model's rejected rule reports nothing" proof/Main.lean \
     's/\("expand", toJson \(P\.expandReports\.map siteJson\)\)/("expand", toJson ([] : List Json))/' \
     go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk

@@ -7,7 +7,7 @@ cycles: a loop is a path from a block back to one it has entered.
 
 A value here is an error. A call makes a fresh one every time it runs, a φ-node holds one
 of its operands, and a log call and a return read one. Conditions are opaque: both edges
-of a branch can be taken, except where a counter decides one (`Cond`).
+of a branch can be taken.
 
 Since a call in a loop runs again, its name is not the identity of the error it returns.
 The identity of an error at run time is the call and the point of the run where it ran

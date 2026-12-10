@@ -95,11 +95,17 @@ def Prog.handsWith (P : Prog) (fresh : Bool) (b : BlockId) (v : ValId) (steps : 
     | none => none
 
 /-- The report of the log call at index `i` of block `b`, which logs `v`: the first
-walk that reaches a return handing `v` back. -/
-def Prog.reportWith (P : Prog) (fresh : Bool) (b i : Nat) (v : ValId) : Option Report :=
-  (P.walks b P.n []).findSome? fun steps =>
+of the walks `ws` that reaches a return handing `v` back. -/
+def Prog.reportIn (P : Prog) (fresh : Bool) (ws : List (List BlockId)) (b i : Nat) (v : ValId) :
+    Option Report :=
+  ws.findSome? fun steps =>
     (P.handsWith fresh b v steps).map fun ch =>
       { site := (b, i), logged := v, ret := (steps ++ [b]).headD b, steps, chain := ch }
+
+/-- The report of the log call at index `i` of block `b`, which logs `v`: the first
+walk that reaches a return handing `v` back. -/
+def Prog.reportWith (P : Prog) (fresh : Bool) (b i : Nat) (v : ValId) : Option Report :=
+  P.reportIn fresh (P.walks b P.n []) b i v
 
 /-- The log calls of a body, with their index, from index `k`. -/
 def logsFrom : Nat → List Instr → List (Nat × ValId)
@@ -120,6 +126,46 @@ def Prog.reportsWith (P : Prog) (fresh : Bool) : List Report :=
 
 def Prog.report (P : Prog) := P.reportWith true
 def Prog.reports (P : Prog) := P.reportsWith true
+
+/-! ## The step budget
+
+The walk of a log call gives up after `checkMaxSteps` blocks, and the log is not reported
+(`checkWalk.block`: "A walk that has not settled after this many blocks is given up"). A
+walk with no cycle in the way takes one block per path prefix, and the model lists the
+prefixes in the order the walk enters them, so the blocks the walk gets to are the first
+`budget` of that list. -/
+
+/-- `checkMaxSteps` of `internal/check.go`. -/
+def checkMaxSteps : Nat := 4096
+
+/-- What the analyzer reports of a log call when its walk may enter `budget` blocks. -/
+def Prog.reportWithin (P : Prog) (budget : Nat) (b i : Nat) (v : ValId) : Option Report :=
+  P.reportIn true ((P.walks b P.n []).take budget) b i v
+
+def Prog.reportsWithin (P : Prog) (budget : Nat) : List Report :=
+  P.sites.filterMap fun (b, i, v) => P.reportWithin budget b i v
+
+/-- The blocks the walk of the log call in block `b` enters: one for each path prefix. -/
+def Prog.cost (P : Prog) (b : BlockId) : Nat := (P.walks b P.n []).length
+
+/-- The blocks the walk of a log call in `b` enters, counted without listing the walks:
+`acc` is the count so far. Counting stops once it is past `cap`, and then the answer is
+only known to be past it (`countWalks_eq`). -/
+def Prog.countWalks (P : Prog) (b : BlockId) (cap : Nat) : Nat → List BlockId → Nat → Nat
+  | 0, _, acc => acc + 1
+  | n + 1, steps, acc =>
+    if cap < acc then acc
+    else (P.succs (steps.headD b)).foldl
+      (fun a s => if s == b || steps.contains s then a
+        else P.countWalks b cap n (s :: steps) a) (acc + 1)
+
+/-- No log call's walk is given up. -/
+def Prog.withinBudget (P : Prog) (budget : Nat) : Bool :=
+  P.sites.all fun (b, _, _) => P.cost b ≤ budget
+
+/-- `withinBudget`, decided without listing a walk past the budget. -/
+def Prog.withinBudgetB (P : Prog) (budget : Nat) : Bool :=
+  P.sites.all fun (b, _, _) => P.countWalks b budget P.n [] 0 ≤ budget
 
 /-! ## What the analyzer replaced
 
@@ -180,10 +226,11 @@ def Prog.genuineB (P : Prog) (K : Nat) (b : BlockId) (v : ValId) : Bool :=
       | some a, some c => a == c
       | _, _ => false
 
-/-- The log calls that some run of at most `n + 1` blocks logs, and then returns what it
-logged. A run that goes round a loop is longer than that, so a loop's log call may be missing
-from it. -/
+/-- The log calls that some run of at most `min (n + 1) 14` blocks logs, and then returns what
+it logged. A run that goes round a loop is longer than the blocks of the program, and runs
+are listed one by one, so the bound keeps the list short: a log call whose runs are longer may
+be missing from it. -/
 def Prog.genuine (P : Prog) : List (BlockId × Nat) :=
-  (P.sites.filter fun (b, _, v) => P.genuineB (P.n + 1) b v).map fun (b, i, _) => (b, i)
+  (P.sites.filter fun (b, _, v) => P.genuineB (min (P.n + 1) 14) b v).map fun (b, i, _) => (b, i)
 
 end ErrLogReturn

@@ -17,8 +17,13 @@ import (
 // Every condition is a fresh call to c, so no two branches are correlated and
 // the analyzer decides none. Every error variable is set from a call or a
 // parameter before its first use, so no φ-node has a nil operand. There are no
-// loops, gotos, defers or closures. A break and a fallthrough give a merge
-// edges from blocks that are not at the same depth.
+// gotos, defers or closures. A break and a fallthrough give a merge edges from
+// blocks that are not at the same depth.
+//
+// A loop is `for c() { ... }`, or `for { ...; if c() { break } }`, and its body
+// may break and continue. It runs on a condition that nothing decides, so the
+// analyzer's loop-exit rule, which reads a counter, has nothing to read: that is
+// the slice of the model after this one.
 
 // genKind says which statement a genStmt is.
 type genKind int
@@ -44,6 +49,11 @@ const (
 	genBreak
 	// genFall is `fallthrough`, which runs the body of the next arm.
 	genFall
+	// genLoop is `for c() { arms[0] }`, or, with bottom set,
+	// `for { arms[0]; if c() { break } }`.
+	genLoop
+	// genCont is `continue`, which goes back to the top of the innermost loop.
+	genCont
 )
 
 // genStmt is one statement. dst and src index the variables of the function:
@@ -53,6 +63,7 @@ type genStmt struct {
 	dst, src int
 	arms     [][]genStmt
 	deflt    bool
+	bottom   bool
 }
 
 // genFunc is a function of some error parameters and locals that returns an
@@ -84,8 +95,9 @@ type genGen struct {
 	r *rand.Rand
 	// vars is the number of variables of the function.
 	vars int
-	// switches is how many switches the statement being generated sits in.
-	switches int
+	// switches is how many switches the statement being generated sits in, and
+	// loops how many loops.
+	switches, loops int
 	// top is the most statements the function body gets before its motif or
 	// its final return, and arm is the most an arm gets. depth is how deep
 	// branches nest.
@@ -115,7 +127,7 @@ func (g *genGen) genOther(v int) int {
 func (g *genGen) genFunc() genFunc {
 	for {
 		f := g.genFuncOnce()
-		if genPaths(f.body, 1, 0, 0) <= genMaxPaths {
+		if genPaths(f.body, 1, 0, 0, 0) <= genMaxPaths {
 			return f
 		}
 	}
@@ -150,6 +162,8 @@ func (g *genGen) genFuncOnce() genFunc {
 		return f
 	}
 	switch {
+	case g.genPick(22):
+		f.body = append(f.body, g.genLoopMotif()...)
 	case g.vars > 1 && g.genPick(18):
 		f.body = append(f.body, g.genIdentity()...)
 	case g.vars > 1 && g.genPick(12):
@@ -186,6 +200,45 @@ func (g *genGen) genIdentity() []genStmt {
 	return append(body,
 		genStmt{kind: genLog, src: logged},
 		genStmt{kind: genRetVar, src: returned})
+}
+
+// genLoopMotif is a loop of the shapes of the former fresh_value specs. What the loop
+// makes, the body logs, returns, or hands to the return after the loop, and a call in a
+// loop runs again in the next iteration.
+//
+//	for c() { v = mk(); sink(v) }                        a log, and the loop exits
+//	for c() { v = mk(); if c() { sink(v) } else { return v } }
+//	                                                     logs in one iteration, returns in the next
+//	for c() { v = mk(); sink(v); if c() { return v } }   logs and returns in one
+func (g *genGen) genLoopMotif() []genStmt {
+	v, w := g.genVarIdx(), g.genVarIdx()
+	call := genStmt{kind: genCall, dst: v}
+	log := genStmt{kind: genLog, src: v}
+	ret := genStmt{kind: genRetVar, src: v}
+	var body []genStmt
+	switch g.r.IntN(4) {
+	case 0:
+		body = []genStmt{call}
+		if g.genPick(80) {
+			body = append(body, log)
+		}
+		if g.genPick(30) {
+			body = append(body, genStmt{kind: genIf, arms: [][]genStmt{{genStmt{kind: genCont}}, nil}})
+		}
+		return []genStmt{{kind: genLoop, bottom: g.genPick(35), arms: [][]genStmt{body}}, ret}
+	case 1:
+		body = []genStmt{call, {kind: genIf, arms: [][]genStmt{{log}, {ret}}}}
+	case 2:
+		body = []genStmt{call, log, {kind: genIf, arms: [][]genStmt{{ret}, nil}}}
+	default:
+		// The log is of a value the loop does not make.
+		body = []genStmt{{kind: genLog, src: g.genOther(v)}, call}
+		if g.genPick(50) {
+			body = append(body, genStmt{kind: genIf, arms: [][]genStmt{{ret}, nil}})
+		}
+	}
+	return []genStmt{{kind: genLoop, bottom: g.genPick(35), arms: [][]genStmt{body}},
+		{kind: genRetVar, src: w}}
 }
 
 // genWide logs a value, and then merges many edges, one of which holds it,
@@ -246,38 +299,54 @@ func (g *genGen) genList(depth, n int) []genStmt {
 func (g *genGen) genStmt(depth int) genStmt {
 	for {
 		switch n := g.r.IntN(100); {
-		case n < 18:
+		case n < 16:
 			return genStmt{kind: genCall, dst: g.genVarIdx()}
-		case n < 32:
+		case n < 28:
 			dst := g.genVarIdx()
 			if g.vars == 1 {
 				return genStmt{kind: genCall, dst: dst}
 			}
 			return genStmt{kind: genCopy, dst: dst, src: g.genOther(dst)}
-		case n < 56:
+		case n < 50:
 			return genStmt{kind: genLog, src: g.genVarIdx()}
-		case n < 72:
+		case n < 64:
 			if depth < g.depth {
 				return g.genIf(depth)
 			}
-		case n < 88:
+		case n < 76:
 			if depth < g.depth {
 				return g.genSwitch(depth)
 			}
-		case n < 92:
+		case n < 85:
+			if depth < g.depth && g.loops < 2 {
+				return g.genLoop(depth)
+			}
+		case n < 89:
 			if depth > 0 {
 				return genStmt{kind: genRetVar, src: g.genVarIdx()}
 			}
-		case n < 96:
+		case n < 92:
 			if depth > 0 {
 				return genStmt{kind: genRetNil}
 			}
-		default:
-			if g.switches > 0 {
+		case n < 96:
+			if g.switches+g.loops > 0 {
 				return genStmt{kind: genBreak}
+			}
+		default:
+			if g.loops > 0 {
+				return genStmt{kind: genCont}
 			}
 		}
 	}
+}
+
+// genLoop generates a loop, tested at the top or at the bottom.
+func (g *genGen) genLoop(depth int) genStmt {
+	g.loops++
+	defer func() { g.loops-- }()
+	return genStmt{kind: genLoop, bottom: g.genPick(35),
+		arms: [][]genStmt{g.genArm(depth, g.genVarIdx())}}
 }
 
 // genArm generates the body of one arm, which often assigns target first, so
@@ -355,7 +424,7 @@ func genEndsList(l []genStmt) bool {
 // returns, breaks, falls through, or is an if whose arms all do.
 func genStops(s genStmt) bool {
 	switch s.kind {
-	case genRetVar, genRetNil, genBreak, genFall:
+	case genRetVar, genRetNil, genBreak, genFall, genCont:
 		return true
 	case genIf:
 		return genStopsList(s.arms[0]) && genStopsList(s.arms[1])
@@ -386,8 +455,11 @@ func genBreaks(l []genStmt) bool {
 
 // genPaths counts the paths of the statements to the end of the function. rest
 // is how many paths the rest of the function has after the list, brk after the
-// switch the list is in, and fall from the next arm of that switch.
-func genPaths(l []genStmt, rest, brk, fall int) int {
+// switch or loop the list is in, fall from the next arm of that switch, and cont
+// from the top of that loop. A loop counts as run once: the model's walk takes a
+// block once, but it can leave a loop and come back to it by any path, so the
+// count of a loop's body is doubled.
+func genPaths(l []genStmt, rest, brk, fall, cont int) int {
 	if len(l) == 0 {
 		return rest
 	}
@@ -399,23 +471,32 @@ func genPaths(l []genStmt, rest, brk, fall int) int {
 		return brk
 	case genFall:
 		return fall
+	case genCont:
+		return cont
 	case genIf:
-		after := genPaths(tail, rest, brk, fall)
-		return genPaths(s.arms[0], after, brk, fall) + genPaths(s.arms[1], after, brk, fall)
+		after := genPaths(tail, rest, brk, fall, cont)
+		return genPaths(s.arms[0], after, brk, fall, cont) + genPaths(s.arms[1], after, brk, fall, cont)
+	case genLoop:
+		after := genPaths(tail, rest, brk, fall, cont)
+		body := 2 * genPaths(s.arms[0], after, after, 0, after)
+		if s.bottom {
+			return body
+		}
+		return after + body
 	case genSwitch:
-		after := genPaths(tail, rest, brk, fall)
+		after := genPaths(tail, rest, brk, fall, cont)
 		n := 0
 		if !s.deflt {
 			n = after
 		}
 		next := 0
 		for i := len(s.arms) - 1; i >= 0; i-- {
-			next = genPaths(s.arms[i], after, after, next)
+			next = genPaths(s.arms[i], after, after, next, cont)
 			n += next
 		}
 		return n
 	}
-	return genPaths(tail, rest, brk, fall)
+	return genPaths(tail, rest, brk, fall, cont)
 }
 
 // genWriter is Go source being written, one line at a time.
@@ -468,6 +549,18 @@ func (w *genWriter) genStmts(f genFunc, depth int, l []genStmt) {
 			w.genLine(depth, "break")
 		case genFall:
 			w.genLine(depth, "fallthrough")
+		case genCont:
+			w.genLine(depth, "continue")
+		case genLoop:
+			if s.bottom {
+				w.genLine(depth, "for {")
+				w.genStmts(f, depth+1, s.arms[0])
+				w.genLine(depth+1, "if c() { break }")
+			} else {
+				w.genLine(depth, "for c() {")
+				w.genStmts(f, depth+1, s.arms[0])
+			}
+			w.genLine(depth, "}")
 		case genIf:
 			w.genLine(depth, "if c() {")
 			w.genStmts(f, depth+1, s.arms[0])
