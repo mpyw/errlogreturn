@@ -4,6 +4,7 @@ package leanwalk
 
 import (
 	"fmt"
+	"go/constant"
 	"go/token"
 	"go/types"
 	"slices"
@@ -23,11 +24,21 @@ type extractPhi struct {
 	Edges [][2]int `json:"edges"`
 }
 
-// extractBlock is a block of the model's program.
+// extractCounter is a numeric φ-node of a loop head, which the loop rule reads. Each
+// edge is [predecessor, "const" or "add", number].
+type extractCounter struct {
+	Dst   int      `json:"dst"`
+	Edges [][3]any `json:"edges"`
+}
+
+// extractBlock is a block of the model's program. Cond is the counter comparison that
+// decides the branch ending the block, when one does.
 type extractBlock struct {
-	Phis []extractPhi     `json:"phis"`
-	Body []map[string]int `json:"body"`
-	Term map[string]any   `json:"term"`
+	Phis     []extractPhi     `json:"phis"`
+	Body     []map[string]int `json:"body"`
+	Term     map[string]any   `json:"term"`
+	Cond     map[string]any   `json:"cond,omitempty"`
+	Counters []extractCounter `json:"counters,omitempty"`
 }
 
 // extractProg is the model's program.
@@ -112,16 +123,28 @@ func extractFunc(fset *token.FileSet, fn *ssa.Function) (ex extracted, err error
 		ids[v] = next
 		next++
 	}
+	// counters are the numeric φ-nodes. They are numbers, not errors, and have
+	// ids of their own.
+	counters := make(map[*ssa.Phi]int)
 	for _, p := range fn.Params {
-		if !extractIsError(p.Type()) {
+		switch {
+		case extractIsError(p.Type()):
+			name(p)
+		case extractIsInt(p.Type()) && extractIsStart(p):
+			// The number a counter starts from: not an error, and no constant.
+		default:
 			fail("parameter %s is not an error", p.Name())
 		}
-		name(p)
 	}
 	for _, b := range order {
 		for _, in := range b.Instrs {
 			switch in := in.(type) {
 			case *ssa.Phi:
+				if extractIsInt(in.Type()) {
+					counters[in] = next
+					next++
+					continue
+				}
 				if !extractIsError(in.Type()) {
 					fail("a φ-node of type %s", in.Type())
 				}
@@ -148,7 +171,9 @@ func extractFunc(fset *token.FileSet, fn *ssa.Function) (ex extracted, err error
 		blk := extractBlock{Phis: []extractPhi{}, Body: []map[string]int{}}
 		if bi == 0 {
 			for _, p := range fn.Params {
-				blk.Body = append(blk.Body, map[string]int{"call": ids[p]})
+				if id, ok := ids[p]; ok {
+					blk.Body = append(blk.Body, map[string]int{"call": id})
+				}
 			}
 		}
 		for _, in := range b.Instrs {
@@ -156,6 +181,10 @@ func extractFunc(fset *token.FileSet, fn *ssa.Function) (ex extracted, err error
 			case *ssa.Phi:
 				if len(in.Edges) != len(b.Preds) {
 					fail("a φ-node has %d edges for %d predecessors", len(in.Edges), len(b.Preds))
+				}
+				if id, ok := counters[in]; ok {
+					blk.Counters = append(blk.Counters, extractCounterOf(in, id, b, number, fail))
+					continue
 				}
 				phi := extractPhi{Dst: ids[in]}
 				for i, e := range in.Edges {
@@ -179,11 +208,17 @@ func extractFunc(fset *token.FileSet, fn *ssa.Function) (ex extracted, err error
 					ex.logArg[site] = arg
 					blk.Body = append(blk.Body, map[string]int{"log": arg})
 				}
+			case *ssa.BinOp:
+				// A counter's step or a comparison of it: read where it is used.
+				if !extractIsInt(in.X.Type()) && !extractIsBool(in.Type()) {
+					fail("block %d holds a %s of %s", bi, in.Op, in.X.Type())
+				}
 			case *ssa.If:
 				if len(b.Succs) != 2 || b.Succs[0] == b.Succs[1] {
 					fail("block %d branches to one block twice", bi)
 				}
 				blk.Term = map[string]any{"branch": []int{number[b.Succs[0]], number[b.Succs[1]]}}
+				blk.Cond = extractCond(in.Cond, counters, fail)
 			case *ssa.Jump:
 				blk.Term = map[string]any{"jump": number[b.Succs[0]]}
 			case *ssa.Return:
@@ -206,6 +241,151 @@ func extractFunc(fset *token.FileSet, fn *ssa.Function) (ex extracted, err error
 		ex.prog.Blocks = append(ex.prog.Blocks, blk)
 	}
 	return ex, nil
+}
+
+// extractCounterOf reads a numeric φ-node: a constant on an edge from outside the loop, and
+// the counter plus a constant on an edge from inside it.
+func extractCounterOf(phi *ssa.Phi, id int, b *ssa.BasicBlock, number map[*ssa.BasicBlock]int, fail func(string, ...any)) extractCounter {
+	c := extractCounter{Dst: id}
+	for i, e := range phi.Edges {
+		pred := number[b.Preds[i]]
+		if k, ok := extractConst(e); ok {
+			c.Edges = append(c.Edges, [3]any{pred, "const", k})
+			continue
+		}
+		if p, ok := e.(*ssa.Parameter); ok && extractIsStart(p) {
+			c.Edges = append(c.Edges, [3]any{pred, "free", 0})
+			continue
+		}
+		base, off, ok := extractLinear(e)
+		if !ok || base != ssa.Value(phi) {
+			fail("a counter operand %s is neither a constant, s, nor the counter plus a constant", e.Name())
+		}
+		c.Edges = append(c.Edges, [3]any{pred, "add", off})
+	}
+	return c
+}
+
+// extractIsStart reports whether p is one of the int parameters s0, s1 and so on that
+// the generator starts a counter from.
+func extractIsStart(p *ssa.Parameter) bool {
+	n := p.Name()
+	if len(n) < 2 || n[0] != 's' {
+		return false
+	}
+	for _, r := range n[1:] {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// extractConst reads an integer constant.
+func extractConst(v ssa.Value) (int64, bool) {
+	k, ok := v.(*ssa.Const)
+	if !ok || k.Value == nil || k.Value.Kind() != constant.Int {
+		return 0, false
+	}
+	n, exact := constant.Int64Val(k.Value)
+	return n, exact
+}
+
+// extractLinear reads v as a value plus a constant: base is nil for a constant alone.
+func extractLinear(v ssa.Value) (base ssa.Value, off int64, ok bool) {
+	if k, isConst := extractConst(v); isConst {
+		return nil, k, true
+	}
+	b, isBin := v.(*ssa.BinOp)
+	if !isBin || (b.Op != token.ADD && b.Op != token.SUB) {
+		return v, 0, true
+	}
+	if k, isConst := extractConst(b.Y); isConst {
+		if b.Op == token.SUB {
+			k = -k
+		}
+		return b.X, k, true
+	}
+	if k, isConst := extractConst(b.X); isConst && b.Op == token.ADD {
+		return b.Y, k, true
+	}
+	return v, 0, true
+}
+
+// extractCond reads the condition of a branch. A comparison of a counter, plus a constant,
+// with a constant is {"cmp": [counter, op, k]}. A comparison of arithmetic on a counter, such
+// as i%2 == 0, is {"hard": counter}: the rule reads that it uses the counter and not its
+// value. A condition that does not use a counter is nothing the model reads. Any other
+// use of a counter is a shape the model does not have, and fails.
+func extractCond(cond ssa.Value, counters map[*ssa.Phi]int, fail func(string, ...any)) map[string]any {
+	reads := extractReads(cond, counters, make(map[ssa.Value]bool))
+	if reads == nil {
+		return nil
+	}
+	cmp, ok := cond.(*ssa.BinOp)
+	if !ok {
+		fail("a branch on %T reads a counter, which the model reads only in a comparison", cond)
+	}
+	ops := map[token.Token]string{token.EQL: "eq", token.NEQ: "ne", token.LSS: "lt", token.LEQ: "le", token.GTR: "gt", token.GEQ: "ge"}
+	flip := map[string]string{"eq": "eq", "ne": "ne", "lt": "gt", "le": "ge", "gt": "lt", "ge": "le"}
+	op, ok := ops[cmp.Op]
+	if !ok {
+		fail("a branch on %s reads a counter", cmp.Op)
+	}
+	lb, lo, _ := extractLinear(cmp.X)
+	rb, ro, _ := extractLinear(cmp.Y)
+	lphi, lIsPhi := lb.(*ssa.Phi)
+	rphi, rIsPhi := rb.(*ssa.Phi)
+	lIsPhi = lIsPhi && counters[lphi] != 0
+	rIsPhi = rIsPhi && counters[rphi] != 0
+	switch {
+	case lIsPhi && rb == nil:
+		return map[string]any{"cmp": []any{counters[lphi], op, ro - lo}}
+	case rIsPhi && lb == nil:
+		return map[string]any{"cmp": []any{counters[rphi], flip[op], lo - ro}}
+	case lIsPhi || rIsPhi:
+		fail("a comparison of a counter with something that is not a constant")
+	}
+	return map[string]any{"hard": counters[reads]}
+}
+
+// extractReads returns a counter that v is computed from, through arithmetic and comparisons.
+func extractReads(v ssa.Value, counters map[*ssa.Phi]int, seen map[ssa.Value]bool) *ssa.Phi {
+	if phi, ok := v.(*ssa.Phi); ok && counters[phi] != 0 {
+		return phi
+	}
+	if seen[v] {
+		return nil
+	}
+	seen[v] = true
+	switch x := v.(type) {
+	case *ssa.BinOp:
+		if p := extractReads(x.X, counters, seen); p != nil {
+			return p
+		}
+		return extractReads(x.Y, counters, seen)
+	case *ssa.UnOp:
+		if x.Op != token.MUL && x.Op != token.ARROW {
+			return extractReads(x.X, counters, seen)
+		}
+	case *ssa.Convert:
+		return extractReads(x.X, counters, seen)
+	case *ssa.ChangeType:
+		return extractReads(x.X, counters, seen)
+	}
+	return nil
+}
+
+// extractIsInt reports whether t is an integer type.
+func extractIsInt(t types.Type) bool {
+	b, ok := t.Underlying().(*types.Basic)
+	return ok && b.Info()&types.IsInteger != 0
+}
+
+// extractIsBool reports whether t is a boolean type.
+func extractIsBool(t types.Type) bool {
+	b, ok := t.Underlying().(*types.Basic)
+	return ok && b.Info()&types.IsBoolean != 0
 }
 
 // extractOrder lists the blocks of fn in reverse postorder from the entry. For

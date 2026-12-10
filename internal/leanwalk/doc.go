@@ -10,7 +10,9 @@
 // ELR_LEAN_SEED and ELR_LEAN_PROGRAMS pick the programs and how many there
 // are.
 //
-// The functions have loops, whose conditions nothing decides. The comparison
+// The functions have loops. Most run on a condition that nothing decides; some run a
+// counter from a parameter to a constant, and an if in them may test the counter,
+// which is what the loop-exit rule reads (proof/ErrLogReturn/Loop.lean). The comparison
 // leaves out two kinds of program, and counts them: one with a φ-node that reads
 // a φ-node of a block on a cycle with its own, where the analyzer is wrong
 // (swap_unsound in proof/ErrLogReturn/Fresh.lean), and one whose walk the

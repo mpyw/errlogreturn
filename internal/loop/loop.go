@@ -18,6 +18,11 @@ import (
 // on which the log can run, and every branch that decides the log leads to it
 // there. Every other exit of a counted loop is dropped. A retry loop that
 // breaks before logging its last attempt never exits right after a log.
+//
+// proof/ErrLogReturn/Loop.lean ports this for a counter that steps by 1 or -1
+// against constant bounds, and Retry.lean proves it on a retry loop. A bound
+// that is handed in, farHolds, and a counter kept in memory (cells) are not in
+// the port.
 func Exits(b *ssa.BasicBlock) map[[2]*ssa.BasicBlock]bool {
 	out := make(map[[2]*ssa.BasicBlock]bool)
 	for h := b; h != nil; h = h.Idom() {

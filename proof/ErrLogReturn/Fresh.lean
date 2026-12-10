@@ -148,16 +148,16 @@ theorem foldl_count_ge {α : Type} (f : Nat → α → Nat) (hf : ∀ a s, a ≤
 
 /-- The count is never less than what was counted, and when it is within the cap it is exact:
 what was counted, and the blocks the walk enters. -/
-theorem countWalks_spec (P : Prog) (b : BlockId) (cap : Nat) : ∀ (n : Nat) (steps : List BlockId)
-    (acc : Nat), acc ≤ P.countWalks b cap n steps acc ∧
-      (P.countWalks b cap n steps acc ≤ cap →
-        P.countWalks b cap n steps acc = acc + (P.walks b n steps).length) := by
+theorem countWalks_spec (P : Prog) (ex : List (BlockId × BlockId)) (b : BlockId) (cap : Nat) :
+    ∀ (n : Nat) (steps : List BlockId) (acc : Nat), acc ≤ P.countWalks ex b cap n steps acc ∧
+      (P.countWalks ex b cap n steps acc ≤ cap →
+        P.countWalks ex b cap n steps acc = acc + (P.walksIn ex b n steps).length) := by
   intro n
   induction n with
-  | zero => intro steps acc; simp [Prog.countWalks, Prog.walks]
+  | zero => intro steps acc; simp [Prog.countWalks, Prog.walksIn]
   | succ n ih =>
     intro steps acc
-    unfold Prog.countWalks Prog.walks
+    unfold Prog.countWalks Prog.walksIn
     by_cases hc : cap < acc
     · simp only [hc, ite_true]
       refine ⟨Nat.le_refl _, fun h => absurd h (by omega)⟩
@@ -165,13 +165,13 @@ theorem countWalks_spec (P : Prog) (b : BlockId) (cap : Nat) : ∀ (n : Nat) (st
       -- the successors, one after another
       have key : ∀ (ss : List BlockId) (a : Nat),
           a ≤ ss.foldl (fun a s => if s == b || steps.contains s then a
-            else P.countWalks b cap n (s :: steps) a) a ∧
+            else P.countWalks ex b cap n (s :: steps) a) a ∧
           (ss.foldl (fun a s => if s == b || steps.contains s then a
-            else P.countWalks b cap n (s :: steps) a) a ≤ cap →
+            else P.countWalks ex b cap n (s :: steps) a) a ≤ cap →
             ss.foldl (fun a s => if s == b || steps.contains s then a
-              else P.countWalks b cap n (s :: steps) a) a =
+              else P.countWalks ex b cap n (s :: steps) a) a =
             a + (ss.flatMap fun s => if s == b || steps.contains s then []
-              else P.walks b n (s :: steps)).length) := by
+              else P.walksIn ex b n (s :: steps)).length) := by
         intro ss
         induction ss with
         | nil => intro a; simp
@@ -184,12 +184,12 @@ theorem countWalks_spec (P : Prog) (b : BlockId) (cap : Nat) : ∀ (n : Nat) (st
           · have hs' : (s == b || steps.contains s) = false := by simpa using hs
             simp only [hs', Bool.false_eq_true, ite_false]
             obtain ⟨h1, h2⟩ := ih (s :: steps) a
-            obtain ⟨h3, h4⟩ := ihs (P.countWalks b cap n (s :: steps) a)
+            obtain ⟨h3, h4⟩ := ihs (P.countWalks ex b cap n (s :: steps) a)
             refine ⟨Nat.le_trans h1 h3, fun h => ?_⟩
             have h5 := h4 h
             have h6 := h2 (Nat.le_trans h3 h)
             omega
-      obtain ⟨k1, k2⟩ := key (P.succs (steps.headD b)) (acc + 1)
+      obtain ⟨k1, k2⟩ := key (P.walkSuccs ex (steps.headD b)) (acc + 1)
       refine ⟨by omega, fun h => ?_⟩
       have := k2 h
       simp only [List.length_cons]
@@ -205,7 +205,7 @@ theorem withinBudgetB_sound {P : Prog} {B : Nat} (h : P.withinBudgetB B = true) 
   have := h (b, i, v) hs
   simp only [decide_eq_true_eq] at this ⊢
   unfold Prog.cost
-  have hspec := (countWalks_spec P b B P.n [] 0).2 this
+  have hspec := (countWalks_spec P (P.exits b) b B P.n [] 0).2 this
   omega
 
 /-! ## The walk that gives up
@@ -259,9 +259,11 @@ theorem reportsWithin_eq {B : Nat} (h : P.withinBudget B = true) :
   have hc : P.cost b ≤ B := by
     have := (List.all_eq_true.mp h) (b, i, v) hs
     simpa using this
-  show P.reportWithin B b i v = P.reportWith true b i v
+  show P.reportWithin B b i v = P.reportWith true true b i v
   unfold Prog.reportWithin Prog.reportWith
-  rw [List.take_of_length_le hc]
+  simp only [ite_true]
+  have hc' : (P.walksIn (P.exits b) b P.n []).length ≤ B := hc
+  rw [List.take_of_length_le hc']
 
 /-! ## The loop of the former specs
 
@@ -293,7 +295,7 @@ theorem returns_spec {τ : List BlockId} {w : ValId} (h : P.returns τ = some w)
     | none => simp [hb] at h
     | some blk =>
       rw [hb] at h
-      rcases blk with ⟨ph, bd, tm⟩
+      rcases blk with ⟨ph, bd, tm, cd, cs⟩
       cases tm with
       | jump t => simp at h
       | branch y n => simp at h
@@ -358,7 +360,7 @@ theorem loopWorld_no_double {σ τ : List BlockId} (hσ : σ.head? = some 2)
     | cons a'' A'' =>
       obtain ⟨rfl, -⟩ := List.cons.inj hρ'
       refine fresh_new hwf (A := 3 :: 1 :: A'') (σ := 2 :: σ') hτ
-        (q := 1) (blk := ⟨[], [.call 1], .branch 2 3⟩) (x := 1) (by simp)
+        (q := 1) (blk := { phis := [], body := [.call 1], term := .branch 2 3 }) (x := 1) (by simp)
         (by decide) (by decide) hs ?_
       simpa using ht
 
@@ -378,7 +380,7 @@ is reported, though no run returns the error it logged (`loopWorld_no_double`).
 woodpecker's `cli/pipeline/purge.go` was reported for this shape. It replaced the former
 `fresh_value_naive` spec. -/
 theorem naive_unsound :
-    loopWorld.wfB = true ∧ loopWorld.reportsWith false ≠ [] ∧ loopWorld.reports = [] ∧
+    loopWorld.wfB = true ∧ loopWorld.reportsWith false true ≠ [] ∧ loopWorld.reports = [] ∧
     ∀ σ τ, σ.head? = some 2 → Trail loopWorld τ → ¬ loopWorld.Same σ τ 1 := by
   refine ⟨loopWorld_wf, by decide, by decide, ?_⟩
   intro σ τ hσ hτ

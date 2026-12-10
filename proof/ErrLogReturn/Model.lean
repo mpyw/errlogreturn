@@ -6,8 +6,10 @@ assignment form, joined by edges, with φ-nodes at the merges. The graph may hav
 cycles: a loop is a path from a block back to one it has entered.
 
 A value here is an error. A call makes a fresh one every time it runs, a φ-node holds one
-of its operands, and a log call and a return read one. Conditions are opaque: both edges
-of a branch can be taken.
+of its operands, and a log call and a return read one. Most conditions are opaque: both
+edges of a branch can be taken. A counter, a number that a loop head steps by a constant,
+decides the branch that compares it with a constant (`Cond`), and the loop-exit rule reads
+those.
 
 Since a call in a loop runs again, its name is not the identity of the error it returns.
 The identity of an error at run time is the call and the point of the run where it ran
@@ -42,10 +44,67 @@ inductive Instr where
   | log (arg : ValId)
   deriving Repr, DecidableEq
 
+/-- A comparison of a counter with a constant. -/
+inductive CmpOp where
+  | eq | ne | lt | le | gt | ge
+  deriving Repr, DecidableEq
+
+def CmpOp.holds : CmpOp → Int → Int → Bool
+  | .eq, a, b => a == b
+  | .ne, a, b => a != b
+  | .lt, a, b => decide (a < b)
+  | .le, a, b => decide (a ≤ b)
+  | .gt, a, b => decide (a > b)
+  | .ge, a, b => decide (a ≥ b)
+
+/-- The comparison that holds exactly when this one does not (`cond.Negate`). -/
+def CmpOp.negate : CmpOp → CmpOp
+  | .eq => .ne
+  | .ne => .eq
+  | .lt => .ge
+  | .le => .gt
+  | .gt => .le
+  | .ge => .lt
+
+/-- The condition of a block that branches. Its operands are counters, which are numbers,
+not errors, so they have names of their own (`Counter.dst`). -/
+inductive Cond where
+  /-- A condition nothing in the program decides. -/
+  | opaque
+  /-- A condition computed from the counter `x` that the loop rule cannot read, such as
+  `i%2 == 0`. A run takes either edge. -/
+  | hard (x : ValId)
+  /-- The counter `x` compared with the constant `k`: `x op k` is the branch's `yes`. -/
+  | cmp (x : ValId) (op : CmpOp) (k : Int)
+  deriving Repr, DecidableEq
+
+/-- Whether the condition is computed from the counter `x` (`loop.Uses`). -/
+def Cond.reads : Cond → ValId → Bool
+  | .opaque, _ => false
+  | .hard y, x => y == x
+  | .cmp y _ _, x => y == x
+
+/-- The operand of a counter on an edge into its block: a constant, or a number the
+program is handed (`free`), on an edge from outside the loop, and the counter plus a constant
+on an edge from inside it. -/
+inductive NumOp where
+  | const (k : Int)
+  | free
+  | add (d : Int)
+  deriving Repr, DecidableEq
+
+/-- A numeric φ-node of a loop head. -/
+structure Counter where
+  dst : ValId
+  /-- One operand per predecessor. -/
+  edges : List (BlockId × NumOp)
+  deriving Repr, DecidableEq
+
 /-- How a block ends. -/
 inductive Term where
   | jump (target : BlockId)
-  /-- A branch on a condition that nothing in the program decides. -/
+  /-- A branch. The condition is `Block.cond`; the walk follows both edges, except a loop
+  exit that `Prog.exits` leaves out. -/
   | branch (yes no : BlockId)
   /-- `return arg`. `none` returns `nil`, which carries no error. -/
   | ret (arg : Option ValId)
@@ -56,6 +115,10 @@ structure Block where
   phis : List Phi
   body : List Instr
   term : Term
+  /-- What decides the branch that ends the block, when it is one. -/
+  cond : Cond := .opaque
+  /-- The numeric φ-nodes of the block, where a counter lives. -/
+  counters : List Counter := []
   deriving Repr, DecidableEq
 
 /-- A function: the entry block is block 0. -/

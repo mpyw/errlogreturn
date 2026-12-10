@@ -44,6 +44,16 @@ var floorMins = map[string]int{
 	// return are in one iteration of a loop (`doubleWorld_reported`).
 	"reports through a back edge":                              220,
 	"reports of a log call in a loop, not through a back edge": 260,
+	// A counted loop, a report of a log call in one, and the exits the loop-exit
+	// rule leaves out: a log call whose walk skips an exit, one that is reported
+	// though the rule dropped an exit, one that is reported with none dropped,
+	// and one that stays silent because of it (`retry_reports`).
+	"programs with a counted loop":                              700,
+	"reports of a log call in a counted loop":                   250,
+	"log calls whose walk leaves out a loop exit":               360,
+	"reports of a log call that leaves out a loop exit":         20,
+	"reports of a log call in a counted loop, no exit left out": 100,
+	"silences of the loop-exit rule":                            60,
 	// A log call that a rule comparing SSA values alone would report
 	// (`naive_unsound`), and the analyzer does not: the walk enters again a
 	// block that defines what was logged, and the next iteration's error is
@@ -113,6 +123,35 @@ func (f floorCounts) add(p *leanProgram) {
 			f["genuine log calls not reported"]++
 		}
 	}
+	counted := floorCountedBlocks(p)
+	if len(counted) > 0 {
+		f["programs with a counted loop"]++
+	}
+	for _, r := range p.answer.Reports {
+		if counted[r.Site[0]] {
+			f["reports of a log call in a counted loop"]++
+		}
+	}
+	dropped := make(map[[2]int]bool)
+	for _, s := range p.answer.Dropped {
+		dropped[s] = true
+	}
+	for _, r := range p.answer.Reports {
+		if counted[r.Site[0]] && !dropped[r.Site] {
+			f["reports of a log call in a counted loop, no exit left out"]++
+		}
+	}
+	for _, s := range p.answer.Dropped {
+		f["log calls whose walk leaves out a loop exit"]++
+		if reported[s] {
+			f["reports of a log call that leaves out a loop exit"]++
+		}
+	}
+	for _, s := range p.answer.NoExits {
+		if !reported[s] {
+			f["silences of the loop-exit rule"]++
+		}
+	}
 	for _, s := range p.answer.Naive {
 		if !reported[s] {
 			f["silences of the fresh-value rule"]++
@@ -137,8 +176,8 @@ func (f floorCounts) add(p *leanProgram) {
 	}
 }
 
-// floorLoopBlocks says which blocks of the program are on a cycle.
-func floorLoopBlocks(p *leanProgram) map[int]bool {
+// floorReach says, for each block, which blocks it reaches by one edge or more.
+func floorReach(p *leanProgram) []map[int]bool {
 	blocks := p.ex.prog.Blocks
 	succs := func(i int) []int {
 		switch t := blocks[i].Term; {
@@ -149,7 +188,7 @@ func floorLoopBlocks(p *leanProgram) map[int]bool {
 		}
 		return nil
 	}
-	out := make(map[int]bool)
+	out := make([]map[int]bool, len(blocks))
 	for b := range blocks {
 		seen := make(map[int]bool)
 		var walk func(i int)
@@ -162,7 +201,34 @@ func floorLoopBlocks(p *leanProgram) map[int]bool {
 			}
 		}
 		walk(b)
+		out[b] = seen
+	}
+	return out
+}
+
+// floorLoopBlocks says which blocks of the program are on a cycle.
+func floorLoopBlocks(p *leanProgram) map[int]bool {
+	out := make(map[int]bool)
+	for b, seen := range floorReach(p) {
 		out[b] = seen[b]
+	}
+	return out
+}
+
+// floorCountedBlocks says which blocks of the program are on a cycle through a
+// block with a counter: the loops that the loop-exit rule reads.
+func floorCountedBlocks(p *leanProgram) map[int]bool {
+	reach := floorReach(p)
+	out := make(map[int]bool)
+	for h, blk := range p.ex.prog.Blocks {
+		if len(blk.Counters) == 0 {
+			continue
+		}
+		for b := range reach {
+			if (b == h || reach[h][b]) && reach[b][h] {
+				out[b] = true
+			}
+		}
 	}
 	return out
 }

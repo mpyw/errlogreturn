@@ -280,7 +280,7 @@ theorem mustLogs_sound (hwf : WF P) (hfw : P.Forward) {p : ValId} (hp : P.IsInpu
   have hrn := Trail.lt_n hwf.nonempty hfw hτ
   have hmem : r ∈ P.returnBlocks := by
     simp only [Prog.returnBlocks, List.mem_filter, List.mem_range, hrn, true_and, hb]
-    rcases blk with ⟨ph, bd, tm⟩
+    rcases blk with ⟨ph, bd, tm, cd, cs⟩
     simp only at ht
     subst ht
     rfl

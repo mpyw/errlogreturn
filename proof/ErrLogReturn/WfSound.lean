@@ -255,7 +255,7 @@ theorem WF.val_ret (hwf : WF P) {τ : List BlockId} (hτ : Trail P τ) {w : ValI
     | none => simp [hb] at hr
     | some blk =>
       rw [hb] at hr
-      rcases blk with ⟨ph, bd, tm⟩
+      rcases blk with ⟨ph, bd, tm, cd, cs⟩
       cases tm with
       | jump t => simp at hr
       | branch y n => simp at hr

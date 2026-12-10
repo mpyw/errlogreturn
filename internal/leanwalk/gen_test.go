@@ -21,9 +21,12 @@ import (
 // blocks that are not at the same depth.
 //
 // A loop is `for c() { ... }`, or `for { ...; if c() { break } }`, and its body
-// may break and continue. It runs on a condition that nothing decides, so the
-// analyzer's loop-exit rule, which reads a counter, has nothing to read: that is
-// the slice of the model after this one.
+// may break and continue. It runs on a condition that nothing decides. A counted loop
+// runs a counter from a parameter s, which no constant decides, to a constant bound,
+// `for i := s; i < 3; i++ { ... }`, tested at the top or at the bottom, and an if in
+// its body may test the counter against a constant. That is what the analyzer's
+// loop-exit rule reads. The bound is always a constant: the model does not read a
+// bound that is handed in (`Loop.lean`).
 
 // genKind says which statement a genStmt is.
 type genKind int
@@ -56,6 +59,24 @@ const (
 	genCont
 )
 
+// genCount is the header of a counted loop: a counter i<id> that starts at the
+// parameter s<id>, steps by step, and goes on while it op bound.
+type genCount struct {
+	id    int
+	step  int
+	op    string
+	bound int
+}
+
+// genGuard is an if that tests a counter against a constant, `i0 < 2`, or
+// something the loop rule cannot read, `i0%2 == 0`.
+type genGuard struct {
+	id   int
+	op   string
+	k    int
+	hard bool
+}
+
 // genStmt is one statement. dst and src index the variables of the function:
 // the parameters, then the locals.
 type genStmt struct {
@@ -64,6 +85,10 @@ type genStmt struct {
 	arms     [][]genStmt
 	deflt    bool
 	bottom   bool
+	// count is the header of a counted loop, nil for a loop on c().
+	count *genCount
+	// guard is what an if tests, nil for c().
+	guard *genGuard
 }
 
 // genFunc is a function of some error parameters and locals that returns an
@@ -73,6 +98,11 @@ type genFunc struct {
 	params int
 	locals []int
 	body   []genStmt
+	// ints is how many int parameters the function takes: s0, s1 and so on, the
+	// number each counted loop starts from. A loop has a parameter of its own,
+	// so that the comparisons of one loop never decide those of another: the model
+	// does not decide a condition from the ones before it (`cond.Known`).
+	ints int
 }
 
 // genVar names variable i of f.
@@ -95,6 +125,9 @@ type genGen struct {
 	r *rand.Rand
 	// vars is the number of variables of the function.
 	vars int
+	// counters are the counters in scope, and next is the id of the next one.
+	counters []int
+	next     int
 	// switches is how many switches the statement being generated sits in, and
 	// loops how many loops.
 	switches, loops int
@@ -127,6 +160,7 @@ func (g *genGen) genOther(v int) int {
 func (g *genGen) genFunc() genFunc {
 	for {
 		f := g.genFuncOnce()
+		f.ints = genCounts(f.body)
 		if genPaths(f.body, 1, 0, 0, 0) <= genMaxPaths {
 			return f
 		}
@@ -136,6 +170,7 @@ func (g *genGen) genFunc() genFunc {
 // genFuncOnce generates one function of any size.
 func (g *genGen) genFuncOnce() genFunc {
 	f := genFunc{params: g.r.IntN(3)}
+	g.counters, g.next = nil, 0
 	nlocals := 1 + g.r.IntN(3)
 	for range nlocals {
 		if f.params > 0 && g.genPick(40) {
@@ -162,6 +197,8 @@ func (g *genGen) genFuncOnce() genFunc {
 		return f
 	}
 	switch {
+	case g.genPick(20):
+		f.body = append(f.body, g.genRetryMotif()...)
 	case g.genPick(22):
 		f.body = append(f.body, g.genLoopMotif()...)
 	case g.vars > 1 && g.genPick(18):
@@ -225,7 +262,7 @@ func (g *genGen) genLoopMotif() []genStmt {
 		if g.genPick(30) {
 			body = append(body, genStmt{kind: genIf, arms: [][]genStmt{{genStmt{kind: genCont}}, nil}})
 		}
-		return []genStmt{{kind: genLoop, bottom: g.genPick(35), arms: [][]genStmt{body}}, ret}
+		return []genStmt{{kind: genLoop, bottom: g.genPick(35), count: g.genMaybeCount(), arms: [][]genStmt{body}}, ret}
 	case 1:
 		body = []genStmt{call, {kind: genIf, arms: [][]genStmt{{log}, {ret}}}}
 	case 2:
@@ -237,8 +274,102 @@ func (g *genGen) genLoopMotif() []genStmt {
 			body = append(body, genStmt{kind: genIf, arms: [][]genStmt{{ret}, nil}})
 		}
 	}
-	return []genStmt{{kind: genLoop, bottom: g.genPick(35), arms: [][]genStmt{body}},
+	return []genStmt{{kind: genLoop, bottom: g.genPick(35), count: g.genMaybeCount(), arms: [][]genStmt{body}},
 		{kind: genRetVar, src: w}}
+}
+
+// genRetryMotif is the retry loop of the former loop_exit spec: the loop makes an error,
+// returns when the call succeeds, and logs the error it does not give up on. A guard
+// on the counter decides whether the last attempt logs, so whether the loop can exit
+// right after a log. The guard breaks out, or the log sits under it, and it is
+// written against a constant near where the counter ends.
+//
+//	for i0 := s0; i0 < 3; i0++ {
+//		v = mk()
+//		if c() { return nil }
+//		if i0 >= 2 { break }
+//		sink(v)
+//	}
+//	return v
+func (g *genGen) genRetryMotif() []genStmt {
+	v := g.genVarIdx()
+	count := g.genCountHeader()
+	g.counters = append(g.counters, count.id)
+	defer func() { g.counters = g.counters[:len(g.counters)-1] }()
+	body := []genStmt{{kind: genCall, dst: v}}
+	log := genStmt{kind: genLog, src: v}
+	if g.genPick(60) {
+		body = append(body, genStmt{kind: genIf, arms: [][]genStmt{{{kind: genRetNil}}, nil}})
+	}
+	guard := g.genGuardOn(count.id)
+	switch g.r.IntN(4) {
+	case 0:
+		body = append(body,
+			genStmt{kind: genIf, guard: guard, arms: [][]genStmt{{{kind: genBreak}}, nil}}, log)
+	case 1:
+		body = append(body, genStmt{kind: genIf, guard: guard, arms: [][]genStmt{{log}, nil}})
+	case 2:
+		body = append(body, genStmt{kind: genIf, guard: guard, arms: [][]genStmt{{log}, {{kind: genBreak}}}})
+	default:
+		body = append(body, log)
+	}
+	ret := genStmt{kind: genRetVar, src: v}
+	if g.genPick(20) {
+		ret.src = g.genVarIdx()
+	}
+	return []genStmt{{kind: genLoop, bottom: g.genPick(35), count: count, arms: [][]genStmt{body}}, ret}
+}
+
+// genCountHeader generates the header of a counted loop. The counter mostly steps toward
+// a bound that it reaches: up against < or <=, down against > or >=, or != either way. One
+// in ten goes the wrong way, a loop whose last value the rule cannot read.
+func (g *genGen) genCountHeader() *genCount {
+	c := &genCount{id: g.next, step: 1, bound: g.r.IntN(5)}
+	g.next++
+	if g.genPick(40) {
+		c.step = -1
+	}
+	ups, downs := []string{"<", "<=", "!="}, []string{">", ">=", "!="}
+	if c.step < 0 {
+		ups, downs = downs, ups
+	}
+	if g.genPick(10) {
+		c.op = downs[g.r.IntN(2)]
+	} else {
+		c.op = ups[g.r.IntN(len(ups))]
+	}
+	return c
+}
+
+// genGuardOn generates a test of counter id against a constant, or one the rule cannot read.
+func (g *genGen) genGuardOn(id int) *genGuard {
+	if g.genPick(12) {
+		return &genGuard{id: id, hard: true}
+	}
+	ops := []string{"<", "<=", ">", ">=", "==", "!="}
+	return &genGuard{id: id, op: ops[g.r.IntN(len(ops))], k: g.r.IntN(5)}
+}
+
+// genCounts is one more than the greatest id of a counted loop in a list, or 0 when it holds none.
+func genCounts(l []genStmt) int {
+	n := 0
+	for _, s := range l {
+		if s.count != nil {
+			n = max(n, s.count.id+1)
+		}
+		for _, a := range s.arms {
+			n = max(n, genCounts(a))
+		}
+	}
+	return n
+}
+
+// genMaybeCount is the header of a counted loop in a third of the loops that use it.
+func (g *genGen) genMaybeCount() *genCount {
+	if g.genPick(35) {
+		return g.genCountHeader()
+	}
+	return nil
 }
 
 // genWide logs a value, and then merges many edges, one of which holds it,
@@ -345,8 +476,14 @@ func (g *genGen) genStmt(depth int) genStmt {
 func (g *genGen) genLoop(depth int) genStmt {
 	g.loops++
 	defer func() { g.loops-- }()
-	return genStmt{kind: genLoop, bottom: g.genPick(35),
-		arms: [][]genStmt{g.genArm(depth, g.genVarIdx())}}
+	s := genStmt{kind: genLoop, bottom: g.genPick(35)}
+	if g.genPick(45) {
+		s.count = g.genCountHeader()
+		g.counters = append(g.counters, s.count.id)
+		defer func() { g.counters = g.counters[:len(g.counters)-1] }()
+	}
+	s.arms = [][]genStmt{g.genArm(depth, g.genVarIdx())}
+	return s
 }
 
 // genArm generates the body of one arm, which often assigns target first, so
@@ -367,6 +504,9 @@ func (g *genGen) genArm(depth, target int) []genStmt {
 func (g *genGen) genIf(depth int) genStmt {
 	target := g.genVarIdx()
 	s := genStmt{kind: genIf, arms: [][]genStmt{g.genArm(depth, target), nil}}
+	if len(g.counters) > 0 && g.genPick(30) {
+		s.guard = g.genGuardOn(g.counters[g.r.IntN(len(g.counters))])
+	}
 	if g.genPick(55) {
 		s.arms[1] = g.genArm(depth, target)
 	}
@@ -516,6 +656,9 @@ func (w *genWriter) genRender(name string, f genFunc) {
 	for i := range f.params {
 		params = append(params, f.genVar(i)+" error")
 	}
+	for i := range f.ints {
+		params = append(params, fmt.Sprintf("s%d int", i))
+	}
 	w.genLine(0, "func %s(%s) error {", name, strings.Join(params, ", "))
 	for i, from := range f.locals {
 		if from < 0 {
@@ -552,17 +695,25 @@ func (w *genWriter) genStmts(f genFunc, depth int, l []genStmt) {
 		case genCont:
 			w.genLine(depth, "continue")
 		case genLoop:
-			if s.bottom {
+			switch {
+			case s.count != nil && s.bottom:
+				w.genLine(depth, "for i%d := s%d; ; %s {", s.count.id, s.count.id, s.count.genPost())
+				w.genStmts(f, depth+1, s.arms[0])
+				w.genLine(depth+1, "if i%d %s %d { break }", s.count.id, genNegate(s.count.op), s.count.bound)
+			case s.count != nil:
+				w.genLine(depth, "for i%d := s%d; i%d %s %d; %s {", s.count.id, s.count.id, s.count.id, s.count.op, s.count.bound, s.count.genPost())
+				w.genStmts(f, depth+1, s.arms[0])
+			case s.bottom:
 				w.genLine(depth, "for {")
 				w.genStmts(f, depth+1, s.arms[0])
 				w.genLine(depth+1, "if c() { break }")
-			} else {
+			default:
 				w.genLine(depth, "for c() {")
 				w.genStmts(f, depth+1, s.arms[0])
 			}
 			w.genLine(depth, "}")
 		case genIf:
-			w.genLine(depth, "if c() {")
+			w.genLine(depth, "if %s {", s.guard.genText())
 			w.genStmts(f, depth+1, s.arms[0])
 			if len(s.arms[1]) > 0 {
 				w.genLine(depth, "} else {")
@@ -582,6 +733,30 @@ func (w *genWriter) genStmts(f genFunc, depth int, l []genStmt) {
 			w.genLine(depth, "}")
 		}
 	}
+}
+
+// genPost is the post statement of a counted loop.
+func (c *genCount) genPost() string {
+	if c.step < 0 {
+		return fmt.Sprintf("i%d--", c.id)
+	}
+	return fmt.Sprintf("i%d++", c.id)
+}
+
+// genNegate is the comparison that holds when op does not.
+func genNegate(op string) string {
+	return map[string]string{"<": ">=", "<=": ">", ">": "<=", ">=": "<", "!=": "==", "==": "!="}[op]
+}
+
+// genText is the condition of an if: a fresh call to c, or a test of a counter.
+func (g *genGuard) genText() string {
+	switch {
+	case g == nil:
+		return "c()"
+	case g.hard:
+		return fmt.Sprintf("i%d%%2 == 0", g.id)
+	}
+	return fmt.Sprintf("i%d %s %d", g.id, g.op, g.k)
 }
 
 // genHeader is the top of every generated package. sink is the logger, mk

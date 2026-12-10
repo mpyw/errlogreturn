@@ -8,7 +8,10 @@ function's result, as JSON.
 
 `walk` takes a `prog` and answers what the analyzer should report on it, which log calls
 have a run that logs and returns one value, which the rejected φ-expanding rule would
-report, and which the rejected rule that matches SSA values alone (`naive`) would.
+report, which the rejected rule that matches SSA values alone (`naive`) would, and which the
+rejected rule that takes every exit of a loop (`noExits`) would, when its walks are within the
+budget. `dropped` lists the log calls
+whose walk leaves out an exit of a loop.
 `withinBudget` says no log call's walk enters more blocks than the analyzer's step budget
 (`checkMaxSteps`) allows. The analyzer matches the model only there (`reportsWithin_eq`), so
 past it the model does not walk. A `prog` that is not well-formed gets `wellFormed: false` and the
@@ -43,11 +46,61 @@ def parseTerm (j : Json) : Except String Term := do
     if r.isNull then return .ret none else return .ret (some (← Lean.fromJson? r))
   | _, _, _ => throw "a terminator is jump, branch or ret"
 
+def parseOp (s : String) : Except String CmpOp :=
+  match s with
+  | "eq" => pure .eq
+  | "ne" => pure .ne
+  | "lt" => pure .lt
+  | "le" => pure .le
+  | "gt" => pure .gt
+  | "ge" => pure .ge
+  | _ => throw s!"unknown comparison {s}"
+
+/-- A condition is absent (opaque), `{hard: x}`, or `{cmp: [x, op, k]}`. -/
+def parseCond (j : Json) : Except String Cond :=
+  match j.getObjVal? "cond" with
+  | .error _ => pure .opaque
+  | .ok c =>
+    if c.isNull then pure .opaque
+    else
+      match c.getObjVal? "hard", c.getObjVal? "cmp" with
+      | .ok x, _ => do return .hard (← Lean.fromJson? x)
+      | _, .ok a => do
+        match ← (Lean.fromJson? a : Except String (List Json)) with
+        | [x, op, k] =>
+          let x ← Lean.fromJson? x
+          let op ← parseOp (← Lean.fromJson? op)
+          let k ← Lean.fromJson? k
+          return Cond.cmp x op k
+        | _ => throw "a cmp is [counter, op, constant]"
+      | _, _ => throw "a condition is {hard: x} or {cmp: [x, op, k]}"
+
+/-- A counter edge is `[pred, "const", k]` or `[pred, "add", d]`. -/
+def parseCounter (j : Json) : Except String Counter := do
+  let edges ← (← j.getObjValAs? (List (List Json)) "edges").mapM fun e =>
+    match e with
+    | [p, kind, v] => do
+      let p ← Lean.fromJson? p
+      let v ← Lean.fromJson? v
+      match ← (Lean.fromJson? kind : Except String String) with
+      | "const" => pure (p, NumOp.const v)
+      | "add" => pure (p, NumOp.add v)
+      | "free" => pure (p, NumOp.free)
+      | other => throw s!"unknown counter operand {other}"
+    | _ => throw "a counter edge is [predecessor, kind, constant]"
+  return { dst := ← j.getObjValAs? Nat "dst", edges }
+
 def parseBlock (j : Json) : Except String Block := do
+  let counters ←
+    match j.getObjVal? "counters" with
+    | .error _ => pure []
+    | .ok cs => do (← Lean.fromJson? cs : List Json).mapM parseCounter
   return {
     phis := ← (← j.getObjValAs? (List Json) "phis").mapM parsePhi
     body := ← (← j.getObjValAs? (List Json) "body").mapM parseInstr
-    term := ← parseTerm (← j.getObjVal? "term") }
+    term := ← parseTerm (← j.getObjVal? "term")
+    cond := ← parseCond j
+    counters }
 
 def parseProg (j : Json) : Except String Prog := do
   return { blocks := ← (← j.getObjValAs? (List Json) "blocks").mapM parseBlock }
@@ -85,7 +138,11 @@ def walk (j : Json) : Except String Json := do
       ("reports", toJson (P.reports.map (reportJson P))),
       ("genuine", toJson (P.genuine.map siteJson)),
       ("expand", toJson (P.expandReports.map siteJson)),
-      ("naive", toJson ((P.reportsWith false).map (siteJson ·.site)))]
+      ("naive", toJson ((P.reportsWith false true).map (siteJson ·.site))),
+      ("noExits", toJson (if P.withinBudgetAll checkMaxSteps then
+        (P.reportsWith true false).map (siteJson ·.site) else [])),
+      ("dropped", toJson ((P.sites.filter fun (b, _, _) => !(P.exits b).isEmpty).map
+        fun (b, i, _) => siteJson (b, i)))]
 
 def handle (line : String) : Json :=
   match (do

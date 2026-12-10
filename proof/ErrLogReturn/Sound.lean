@@ -374,13 +374,15 @@ run before the log, is free. A merge earlier than the log may have taken either 
 the report is still right. This is why the walk may not expand such a merge to all of its
 edges (`expand_unsound`). The run may also have been round a loop and entered the walk's
 blocks before: a value that the walk defines again is a new error, so the report stands
-only for the one the log call held. -/
+only for the one the log call held. The walk leaves out the loop exits of `Prog.exits`, and
+that costs the proof nothing: it still follows edges, so every run it makes is a run
+(`walks_trail`). -/
 theorem sound (hwf : WF P) {r : Report} (hr : r ∈ P.reports) {σ : List BlockId}
     (hσ : Trail P σ) (hb : σ.head? = some r.site.1) :
     Trail P (r.steps ++ σ) ∧ P.Same σ (r.steps ++ σ) r.logged := by
   obtain ⟨hsite, hwalk, w, hret, hres, hred⟩ := mem_reports hr
   have htrail : Trail P (r.steps ++ σ) :=
-    walks_trail hb P.n [] (by simpa using hσ) r.steps hwalk
+    walks_trail (P.exits r.site.1) hb P.n [] (by simpa using hσ) r.steps hwalk
   obtain ⟨blk, hblk, hlog⟩ := sites_mem hsite
   obtain ⟨id, hid⟩ := Option.ne_none_iff_exists'.mp (hwf.val_log hσ hb hblk hlog)
   -- the walk defines no block that holds what was logged
