@@ -22,8 +22,12 @@ jobs:
         with:
           go-version-file: go.mod
 
+      # Only declscope is installed. mise.toml also pins fslc, which this job
+      # does not run, and a failed fslc install failed the whole job.
       - name: Set up mise
         uses: jdx/mise-action@v4
+        with:
+          install_args: github:mpyw/declscope
 
       # shrink goes first: a declaration it would unexport becomes private to
       # its file, and the analyzer then judges that narrower scope.
