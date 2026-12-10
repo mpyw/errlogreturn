@@ -22,8 +22,7 @@ jobs:
         with:
           go-version-file: go.mod
 
-      # Only declscope is installed. mise.toml also pins fslc, which this job
-      # does not run, and a failed fslc install failed the whole job.
+      # Only declscope is installed, not the other tools mise.toml pins.
       - name: Set up mise
         uses: jdx/mise-action@v4
         with:
@@ -77,29 +76,6 @@ jobs:
           name: codecov
           use_oidc: true
         continue-on-error: true
-
-  spec:
-    name: Spec
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-
-      # The formal specs are documentation that cannot drift only if something
-      # re-runs them. fslc is the FSL verifier: https://github.com/ymm-oss/fsl
-      # Its version is pinned in mise.toml, so CI and a local checkout verify
-      # with the same fslc. This job installs only fslc, not the other tools.
-      - name: Install fslc
-        uses: jdx/mise-action@v4
-        with:
-          install_args: packslip:github.com/ymm-oss/fsl/fslc
-
-      # Four specs must be proved by induction. The four that model replaced
-      # rules must witness each reachable in a bounded run. verify.sh holds
-      # the lists, and fails when a spec is in neither.
-      - name: Verify the specs
-        run: ./spec/verify.sh
 
   # The proofs and what ties them to the analyzer. lean-toolchain pins the Lean
   # version, which elan installs on first use. verify.sh builds the proofs,

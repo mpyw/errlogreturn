@@ -8,7 +8,7 @@ every path that returns logs it. It is a forward must-analysis over the blocks: 
 block starts with is the intersection over its predecessors, and a log call adds the inputs
 that its argument carries on every edge of a merge (`walkerMustInputs`). A caller that
 passes an error to such a helper and returns it is reported, so the report is only right if
-the helper logged that error on every run (`spec/must_log.fsl`).
+the helper logged that error on every run (`mustLogs_sound`).
 
 An input of the model is a call in the entry block: the error the caller handed in. What
 stays outside the model, and with it outside the proofs here:
@@ -81,7 +81,7 @@ def Prog.mustLogs (P : Prog) (p : ValId) : Bool :=
 def Prog.mayLogs (P : Prog) (p : ValId) : Bool :=
   P.returnBlocks.any fun r => P.somePath (P.genBy (P.carries p (P.n + 1))) P.n r
 
-/-- The rejected rule for a merge (`Merged` of `spec/must_log.fsl`): a merge counts as
+/-- The rejected rule for a merge (the `Merged` shape of the former `must_log` spec): a merge counts as
 `p` when any edge is. -/
 def Prog.mayMergeLogs (P : Prog) (p : ValId) : Bool :=
   !P.returnBlocks.isEmpty &&
@@ -261,7 +261,7 @@ theorem allPaths_logged (hwf : WF P) {p : ValId} (hp : P.IsInput p) :
         exact ⟨ρ, q', blk, a, hs.trans (List.suffix_cons _ _), hh, hb, hi, hv⟩
 
 /-- **The summary is sound.** When `summaryLogs` says that a helper logs input `p`, every
-run that reaches a return has logged `p` (`ReportMeansLogged` of `spec/must_log.fsl`, for
+run that reaches a return has logged `p` (the former `must_log` spec's `ReportMeansLogged`, for
 the shapes of the model: a log in every path, a log of a merge of the input). -/
 theorem mustLogs_sound (hwf : WF P) {p : ValId} (hp : P.IsInput p) (h : P.mustLogs p = true)
     {τ : List BlockId} {r : BlockId} (hτ : Trail P τ) (hr : τ.head? = some r)
@@ -283,8 +283,8 @@ theorem mustLogs_sound (hwf : WF P) {p : ValId} (hp : P.IsInput p) (h : P.mustLo
 
 /-! ## The rejected rules
 
-The may rule counts a helper that logs on some path, and the `Merged` shape of
-`spec/must_log.fsl` rejects a merge that counts when one edge carries the input. Each world
+The may rule counts a helper that logs on some path, and the `Merged` shape of the former `must_log` spec
+rejects a merge that counts when one edge carries the input. Each world
 below is a helper that the rejected rule says logs `p`, and a run that returns without
 logging it. The summary of the analyzer says neither of them logs. -/
 
@@ -331,7 +331,7 @@ theorem mergeWorld_unlogged : ¬ mergeWorld.Logged [3, 2, 0] 1 := by
     simp [mergeWorld, Prog.block?] at hb <;> subst hb <;> simp at hl <;> subst hl <;>
     revert hv <;> decide
 
-/-- **The may rule is wrong.** It replaced `spec/must_log_may.fsl`. A helper that logs on one path only is
+/-- **The may rule is wrong.** It replaced the former `must_log_may` spec. A helper that logs on one path only is
 said to log by the may rule, and not by the summary. On the other path it returns
 without a log call: `SummarySaysLogsButHelperDidNot`. -/
 theorem may_unsound :
@@ -341,7 +341,7 @@ theorem may_unsound :
   refine ⟨someWorld_wf, ⟨_, rfl, by decide⟩, by decide, by decide, ?_, someWorld_unlogged⟩
   exact Trail.step (Trail.step Trail.entry (by decide)) (by decide)
 
-/-- **`must_log.fsl`, `Merged`: counting a merge by one edge is wrong.** The log call reads
+/-- **The `Merged` shape: counting a merge by one edge is wrong.** The log call reads
 `m`, which is `p` on one edge and `q` on the other. The summary counts it as no log of `p`;
 a rule that counts one edge says `p` is logged, and the run along the other edge logs
 `q`. -/

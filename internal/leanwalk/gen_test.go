@@ -163,7 +163,7 @@ func (g *genGen) genFuncOnce() genFunc {
 	return f
 }
 
-// genIdentity is the shape of spec/phi_identity.fsl: a φ-node of a shared
+// genIdentity is the shape of the former phi_identity spec (`identity_misses` in proof/ErrLogReturn/Phi.lean): a φ-node of a shared
 // error and a new one, one of them logged, and one of them returned.
 //
 //	err := shared

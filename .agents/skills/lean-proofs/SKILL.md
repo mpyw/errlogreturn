@@ -11,7 +11,7 @@ The proofs port the analysis, not the framework: the semantics of a program is i
 
 ## Say what the model leaves out
 
-A theorem about every program covers the programs of its model, and no more. Say which ones are left out, in the doc comment of the file and in the PR. Today the model holds the programs with no cycle in the graph, with an opaque condition at each branch, and with the walk of one function. A loop, a call to another function, and the nil edge of `summaryNilEdge` are not in it. For a loop the walk needs more than a longer proof: the analyzer resolves a φ-node of a header that the walk enters later than the log, and the `fresh` rule (`spec/fresh_value.fsl`) decides what a value defined again is. A theorem about a cyclic graph needs its own definition of a run, not a longer trail.
+A theorem about every program covers the programs of its model, and no more. Say which ones are left out, in the doc comment of the file and in the PR. Today the model holds the programs with no cycle in the graph, with an opaque condition at each branch, and with the walk of one function. A loop, a call to another function, and the nil edge of `summaryNilEdge` are not in it. For a loop the walk needs more than a longer proof: the analyzer resolves a φ-node of a header that the walk enters later than the log, and the `fresh` rule decides what a value defined again is (its former spec `fresh_value` is readable at commit 6775fbe). A theorem about a cyclic graph needs its own definition of a run, not a longer trail.
 
 ## Prove the form that refutes the rejected rule
 
