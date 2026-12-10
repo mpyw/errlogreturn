@@ -2,17 +2,16 @@
 # The program model
 
 A function body as the analyzer sees it after `buildssa`: blocks in static single
-assignment form, joined by edges, with φ-nodes at the merges.
+assignment form, joined by edges, with φ-nodes at the merges. The graph may have
+cycles: a loop is a path from a block back to one it has entered.
 
-The slice this file models is the acyclic one. Every edge goes from a lower block
-number to a higher one, so a call runs at most once in an execution and its name
-is its identity. Loops need a count on each call; they are a later step of the
-roadmap (`mpyw/errlogreturn#55`).
+A value here is an error. A call makes a fresh one every time it runs, a φ-node holds one
+of its operands, and a log call and a return read one. Conditions are opaque: both edges
+of a branch can be taken.
 
-A value here is an error. A call makes a fresh one, a φ-node holds one of its
-operands, and a log call and a return read one. Conditions are opaque: both edges
-of a branch can be taken. The analyzer decides a condition only when a branch
-reads one it already knows, and the programs this model covers have none.
+Since a call in a loop runs again, its name is not the identity of the error it returns.
+The identity of an error at run time is the call and the point of the run where it ran
+(`Ident`), so that the error of one iteration is not the error of the next.
 -/
 
 namespace ErrLogReturn
@@ -22,6 +21,11 @@ abbrev BlockId := Nat
 
 /-- The name of an SSA value that holds an error. -/
 abbrev ValId := Nat
+
+/-- The identity of an error at run time: the call that made it, and how many blocks the
+run had entered before the call's block. A call that runs once is its own name; a call in
+a loop is a different error each time it runs. -/
+abbrev Ident := ValId × Nat
 
 /-- A φ-node: `dst` takes the operand of the edge the block was entered by. -/
 structure Phi where
@@ -99,18 +103,17 @@ def Prog.phiOf (P : Prog) (t : BlockId) (x : ValId) : Option Phi :=
 A trail is the blocks a run has entered, the latest first. It is the runtime of the
 program, in the sense of the SSA form: a call makes a value, and a φ-node takes the
 operand of the edge the run came in on, read as it was before the block was entered.
-The identity of an error is the call that made it, which is its own name while a
-call runs at most once. -/
+A block a run enters again defines its values again, and `Ident` tells the two apart. -/
 
 /-- The error that `x` holds after a run that entered `τ`, the latest block first.
 `none` when `x` has no value yet. -/
-def Prog.val (P : Prog) : List BlockId → ValId → Option ValId
+def Prog.val (P : Prog) : List BlockId → ValId → Option Ident
   | [], _ => none
   | q :: τ, x =>
     match P.block? q with
     | none => none
     | some blk =>
-      if blk.callDsts.contains x then some x
+      if blk.callDsts.contains x then some (x, τ.length)
       else match blk.phis.find? (·.dst == x) with
         | some φ =>
           match τ with
@@ -124,18 +127,6 @@ inductive Trail (P : Prog) : List BlockId → Prop where
   | entry : Trail P [0]
   | step {p t : BlockId} {τ : List BlockId} :
       Trail P (p :: τ) → t ∈ P.succs p → Trail P (t :: p :: τ)
-
-/-- The walks from block `b`: every path along edges, as the blocks entered after
-`b`, the latest first. `cur` starts at `b`. A block is entered after its predecessors
-only, so the number of blocks bounds the length of a path. -/
-def Prog.walks (P : Prog) (b : BlockId) : Nat → List BlockId → List (List BlockId)
-  | 0, steps => [steps]
-  | n + 1, steps =>
-    steps :: (P.succs (steps.headD b)).flatMap fun s => P.walks b n (s :: steps)
-
-/-- Every run from the entry, as the trail it leaves. -/
-def Prog.trails (P : Prog) : List (List BlockId) :=
-  (P.walks 0 P.n []).map (· ++ [0])
 
 /-- A run that returned. -/
 def Prog.returns (P : Prog) (τ : List BlockId) : Option ValId :=

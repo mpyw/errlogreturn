@@ -17,12 +17,29 @@ stays outside the model, and with it outside the proofs here:
 * a recursive call (`Recursive`): a call to another function is a step 5 matter.
 
 On a graph with no cycle the greatest fixpoint that the analyzer iterates to is what the
-recursion over the blocks computes, so the functions here recurse.
+recursion over the blocks computes, so the functions here recurse. A graph with a cycle is
+outside this file: its theorems assume `Forward`, that every edge goes to a later block, and
+the loops of the model are not in the summary yet.
 -/
 
 namespace ErrLogReturn
 
 variable {P : Prog}
+
+/-- Every edge goes to a later block: the programs with no cycle, which this file covers. -/
+def Prog.Forward (P : Prog) : Prop := ∀ p t, t ∈ P.succs p → p < t ∧ t < P.n
+
+/-- `Forward`, decided. -/
+def Prog.forwardB (P : Prog) : Bool :=
+  (List.range P.n).all fun p => (P.succs p).all fun t => decide (p < t) && decide (t < P.n)
+
+theorem Prog.forwardB_sound (h : P.forwardB = true) : P.Forward := by
+  intro p t ht
+  by_cases hp : p < P.n
+  · have := (List.all_eq_true.mp h) p (List.mem_range.mpr hp)
+    have := (List.all_eq_true.mp this) t ht
+    simpa using this
+  · rw [succs_of_not_lt hp] at ht; simp at ht
 
 /-- `x` carries `p` when it is `p`, or a φ-node and every edge of it carries `p`
 (`walker.meet`: a merge carries what all of its edges carry). -/
@@ -97,18 +114,15 @@ def Prog.IsInput (P : Prog) (p : ValId) : Prop :=
 that `p` is. `ρ` is the run at the moment it entered that block. -/
 def Prog.Logged (P : Prog) (τ : List BlockId) (p : ValId) : Prop :=
   ∃ ρ q blk a, ρ <:+ τ ∧ ρ.head? = some q ∧ P.block? q = some blk ∧
-    Instr.log a ∈ blk.body ∧ P.val ρ a = some p
-
-theorem block_of_lt {t : BlockId} (h : t < P.n) : ∃ blk, P.block? t = some blk := by
-  exact ⟨P.blocks[t]'h, List.getElem?_eq_getElem h⟩
+    Instr.log a ∈ blk.body ∧ P.val ρ a = some (p, 0)
 
 /-- An input is itself on every run. -/
-theorem val_input (hwf : WF P) {p : ValId} (hp : P.IsInput p) {τ : List BlockId}
-    (hτ : Trail P τ) : P.val τ p = some p := by
+theorem val_input (hwf : WF P) (hfw : P.Forward) {p : ValId} (hp : P.IsInput p)
+    {τ : List BlockId} (hτ : Trail P τ) : P.val τ p = some (p, 0) := by
   induction hτ with
   | entry => obtain ⟨blk, hb, hc⟩ := hp; exact val_call hb hc
   | @step q t τ h hs ih =>
-    obtain ⟨hlt, htn⟩ := hwf.forward q t hs
+    obtain ⟨hlt, htn⟩ := hfw q t hs
     obtain ⟨blk, hb⟩ := block_of_lt htn
     obtain ⟨blk0, hb0, hc0⟩ := hp
     have hne : t ≠ 0 := Nat.pos_iff_ne_zero.mp (Nat.lt_of_le_of_lt (Nat.zero_le q) hlt)
@@ -134,9 +148,9 @@ theorem phiAny_phiOf {x : ValId} {φ : Phi} (h : P.phiAny x = some φ) :
   exact ⟨t, by simp [Prog.phiOf, Prog.block?, ht, hf]⟩
 
 /-- A value that carries the input is the input, wherever it has a value. -/
-theorem carries_val (hwf : WF P) {p : ValId} (hp : P.IsInput p) :
+theorem carries_val (hwf : WF P) (hfw : P.Forward) {p : ValId} (hp : P.IsInput p) :
     ∀ (n : Nat) (x : ValId), P.carries p n x = true → ∀ τ, Trail P τ →
-      P.val τ x ≠ none → P.val τ x = some p := by
+      P.val τ x ≠ none → P.val τ x = some (p, 0) := by
   intro n
   induction n with
   | zero => intro x h; simp [Prog.carries] at h
@@ -144,7 +158,7 @@ theorem carries_val (hwf : WF P) {p : ValId} (hp : P.IsInput p) :
     intro x h
     simp only [Prog.carries, Bool.or_eq_true, beq_iff_eq] at h
     rcases h with rfl | h
-    · intro τ hτ _; exact val_input hwf hp hτ
+    · intro τ hτ _; exact val_input hwf hfw hp hτ
     · cases hφ : P.phiAny x with
       | none => simp [hφ] at h
       | some φ =>
@@ -208,7 +222,7 @@ theorem carries_val (hwf : WF P) {p : ValId} (hp : P.IsInput p) :
 
 /-- If the summary says every path to `b` logs `p`, then every run that has entered `b`
 did. -/
-theorem allPaths_logged (hwf : WF P) {p : ValId} (hp : P.IsInput p) :
+theorem allPaths_logged (hwf : WF P) (hfw : P.Forward) {p : ValId} (hp : P.IsInput p) :
     ∀ (f : Nat) (b : BlockId) (τ : List BlockId), Trail P (b :: τ) → (b :: τ).length ≤ f →
       P.allPaths (P.genBy (P.carries p (P.n + 1))) f b = true → P.Logged (b :: τ) p := by
   intro f
@@ -229,14 +243,9 @@ theorem allPaths_logged (hwf : WF P) {p : ValId} (hp : P.IsInput p) :
         cases i with
         | call d => simp at hgi
         | log a =>
-          have huse := hwf.usesDefined _ hτ
-          unfold Prog.usesAt at huse
-          simp only [hb, Bool.and_eq_true] at huse
-          have hsome := (List.all_eq_true.mp huse.1.2) _ hi
-          have hv : P.val (b :: τ) a ≠ none := by
-            simp only [Option.isSome_iff_ne_none] at hsome; exact hsome
+          have hv : P.val (b :: τ) a ≠ none := hwf.val_log hτ rfl hb hi
           exact ⟨b :: τ, b, blk, a, List.suffix_refl _, rfl, hb, hi,
-            carries_val hwf hp _ a hgi _ hτ hv⟩
+            carries_val hwf hfw hp _ a hgi _ hτ hv⟩
     · -- every block before it does
       cases τ with
       | nil =>
@@ -247,13 +256,13 @@ theorem allPaths_logged (hwf : WF P) {p : ValId} (hp : P.IsInput p) :
             simp only [Prog.preds, List.isEmpty_iff, List.filter_eq_nil_iff, List.mem_range,
               decide_eq_true_eq]
             intro q _ hq
-            exact absurd (hwf.forward q 0 hq).1 (Nat.not_lt_zero _)
+            exact hwf.entry q hq
           rw [this] at hne
           exact absurd hne (by decide)
       | cons q τ' =>
         have hqb : q ∈ P.preds b := by
           have hs := hτ.succ
-          have hqn := Trail.lt_n hwf.nonempty hwf.forward hτ.tail
+          have hqn := Trail.lt_n hwf.nonempty hfw hτ.tail
           simp [Prog.preds, hs, hqn]
         have hlq : (q :: τ').length ≤ f := by simp at hl ⊢; omega
         obtain ⟨ρ, q', blk, a, hs, hh, hb, hi, hv⟩ :=
@@ -263,12 +272,12 @@ theorem allPaths_logged (hwf : WF P) {p : ValId} (hp : P.IsInput p) :
 /-- **The summary is sound.** When `summaryLogs` says that a helper logs input `p`, every
 run that reaches a return has logged `p` (the former `must_log` spec's `ReportMeansLogged`, for
 the shapes of the model: a log in every path, a log of a merge of the input). -/
-theorem mustLogs_sound (hwf : WF P) {p : ValId} (hp : P.IsInput p) (h : P.mustLogs p = true)
+theorem mustLogs_sound (hwf : WF P) (hfw : P.Forward) {p : ValId} (hp : P.IsInput p) (h : P.mustLogs p = true)
     {τ : List BlockId} {r : BlockId} (hτ : Trail P τ) (hr : τ.head? = some r)
     (hret : ∃ blk x, P.block? r = some blk ∧ blk.term = .ret x) : P.Logged τ p := by
   obtain ⟨τ', rfl⟩ := head_cons hr
   obtain ⟨blk, x, hb, ht⟩ := hret
-  have hrn := Trail.lt_n hwf.nonempty hwf.forward hτ
+  have hrn := Trail.lt_n hwf.nonempty hfw hτ
   have hmem : r ∈ P.returnBlocks := by
     simp only [Prog.returnBlocks, List.mem_filter, List.mem_range, hrn, true_and, hb]
     rcases blk with ⟨ph, bd, tm⟩
@@ -276,8 +285,8 @@ theorem mustLogs_sound (hwf : WF P) {p : ValId} (hp : P.IsInput p) (h : P.mustLo
     subst ht
     rfl
   simp only [Prog.mustLogs, Bool.and_eq_true, List.all_eq_true] at h
-  refine allPaths_logged hwf hp P.n r τ' hτ ?_ (h.2 r hmem)
-  have h1 := Trail.length_le (fun p t hs => (hwf.forward p t hs).1) hτ
+  refine allPaths_logged hwf hfw hp P.n r τ' hτ ?_ (h.2 r hmem)
+  have h1 := Trail.length_le (fun p t hs => (hfw p t hs).1) hτ
   have h2 : @LT.lt Nat _ r P.n := hrn
   exact Nat.le_trans h1 (Nat.succ_le_of_lt h2)
 
@@ -367,7 +376,8 @@ def bothWorld : Prog where
     { phis := [⟨2, [(1, 1), (2, 1)]⟩], body := [.log 2], term := .ret (some 1) } ]
 
 theorem mustLogs_nonvacuous :
-    bothWorld.wfB = true ∧ bothWorld.IsInput 1 ∧ bothWorld.mustLogs 1 = true := by
-  refine ⟨by decide, ⟨_, rfl, by decide⟩, by decide⟩
+    bothWorld.wfB = true ∧ bothWorld.forwardB = true ∧ bothWorld.IsInput 1 ∧
+      bothWorld.mustLogs 1 = true := by
+  refine ⟨by decide, by decide, ⟨_, rfl, by decide⟩, by decide⟩
 
 end ErrLogReturn

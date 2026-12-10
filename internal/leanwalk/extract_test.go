@@ -48,6 +48,9 @@ type extractSite struct {
 //declscope:shared // lean_test.go asks the model about it, and floor_test.go counts its shapes
 type extracted struct {
 	prog extractProg
+	// back lists the edges that go back to a block no later than their own in
+	// reverse postorder: the back edges of the loops.
+	back map[[2]int]bool
 	// logLine maps each log call of the program to its source line, and logArg
 	// to the value it logs.
 	logLine map[extractSite]int
@@ -86,10 +89,14 @@ func extractFunc(fset *token.FileSet, fn *ssa.Function) (ex extracted, err error
 	for i, b := range order {
 		number[b] = i
 	}
+	if len(order[0].Preds) > 0 {
+		fail("the entry block is entered again: a loop at the start of the function")
+	}
+	ex.back = make(map[[2]int]bool)
 	for _, b := range order {
 		for _, s := range b.Succs {
 			if number[s] <= number[b] {
-				fail("block %d goes back to block %d: a loop", number[b], number[s])
+				ex.back[[2]int{number[b], number[s]}] = true
 			}
 		}
 		if b != order[0] && len(b.Preds) == 0 {
@@ -202,8 +209,9 @@ func extractFunc(fset *token.FileSet, fn *ssa.Function) (ex extracted, err error
 }
 
 // extractOrder lists the blocks of fn in reverse postorder from the entry. For
-// an acyclic function that is an order in which every edge goes forward. It
-// fails when a block is not reached from the entry.
+// an acyclic function that is an order in which every edge goes forward; with
+// loops, only the back edges go the other way. It fails when a block is not
+// reached from the entry.
 func extractOrder(fn *ssa.Function, fail func(string, ...any)) []*ssa.BasicBlock {
 	if len(fn.Blocks) == 0 {
 		fail("the function has no body")

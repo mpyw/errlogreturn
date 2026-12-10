@@ -4,6 +4,7 @@ package leanwalk
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -16,26 +17,48 @@ import (
 // fails the test, instead of passing it by not being tried.
 var floorMins = map[string]int{
 	// A program with a report, and one with log calls and none.
-	"programs with a report":             600,
-	"programs with log calls, no report": 250,
+	"programs with a report":             1500,
+	"programs with log calls, no report": 700,
 	// A merge of three edges resolved on the path, and of four.
-	"reports through a merge of 3 or more edges": 700,
-	"reports through a merge of 4 or more edges": 600,
+	"reports through a merge of 3 or more edges": 1000,
+	"reports through a merge of 4 or more edges": 750,
 	// Two merges resolved on one path: the chain has three values.
-	"reports with a chain of 3 or more values": 280,
+	"reports with a chain of 3 or more values": 330,
 	// A merge logged, and returned by identity.
-	"reports of a logged merge": 300,
+	"reports of a logged merge": 500,
 	// A log call that some run logs and returns, and the analyzer leaves
 	// silent by design.
-	"genuine log calls not reported": 270,
+	"genuine log calls not reported": 440,
 	// A log call that the rejected rule, which expands a merge to its edges,
 	// would have reported and the analyzer does not.
-	"expanding rule's reports not reported": 100,
-	"programs with 2 or more returns":       400,
-	"programs with 2 or more log calls":     600,
+	"expanding rule's reports not reported": 230,
+	"programs with 2 or more returns":       930,
+	"programs with 2 or more log calls":     1350,
 	// A break, and a fallthrough, give a merge edges from different depths.
-	"programs with a break":       200,
-	"programs with a fallthrough": 150,
+	"programs with a break":       320,
+	"programs with a fallthrough": 245,
+	// A loop, and a log call that sits in one.
+	"programs with a loop":            1100,
+	"reports of a log call in a loop": 480,
+	// A report whose walk goes round a back edge, and one whose log and
+	// return are in one iteration of a loop (`doubleWorld_reported`).
+	"reports through a back edge":                              220,
+	"reports of a log call in a loop, not through a back edge": 260,
+	// A log call that a rule comparing SSA values alone would report
+	// (`naive_unsound`), and the analyzer does not: the walk enters again a
+	// block that defines what was logged, and the next iteration's error is
+	// a new one (`loopWorld_silent`).
+	"silences of the fresh-value rule": 80,
+}
+
+// floorMaxs are the most programs of a run of leanDefaultPrograms that the
+// test may leave out of the comparison, by the reason. The phiScc ones are
+// loops that copy one variable into another that the loop also sets: the
+// analyzer is wrong on them (`swap_unsound`), and the generator writes them
+// at random.
+var floorMaxs = map[string]int{
+	string(leanSkipScc):    450,
+	string(leanSkipBudget): 40,
 }
 
 // floorCounts counts the shapes the programs of a run have.
@@ -47,9 +70,25 @@ type floorCounts map[string]int
 //
 //declscope:shared // lean_test.go adds each program
 func (f floorCounts) add(p *leanProgram) {
+	if p.skipped != "" {
+		f["skipped: "+string(p.skipped)]++
+		return
+	}
 	reported := make(map[[2]int]bool)
+	loops := floorLoopBlocks(p)
+	if len(p.ex.back) > 0 {
+		f["programs with a loop"]++
+	}
 	for _, r := range p.answer.Reports {
 		reported[r.Site] = true
+		if loops[r.Site[0]] {
+			f["reports of a log call in a loop"]++
+			if floorGoesBack(p, r) {
+				f["reports through a back edge"]++
+			} else {
+				f["reports of a log call in a loop, not through a back edge"]++
+			}
+		}
 		if slices.ContainsFunc(r.Arities, func(n int) bool { return n >= 3 }) {
 			f["reports through a merge of 3 or more edges"]++
 		}
@@ -74,6 +113,11 @@ func (f floorCounts) add(p *leanProgram) {
 			f["genuine log calls not reported"]++
 		}
 	}
+	for _, s := range p.answer.Naive {
+		if !reported[s] {
+			f["silences of the fresh-value rule"]++
+		}
+	}
 	for _, s := range p.answer.Expand {
 		if !reported[s] {
 			f["expanding rule's reports not reported"]++
@@ -93,6 +137,48 @@ func (f floorCounts) add(p *leanProgram) {
 	}
 }
 
+// floorLoopBlocks says which blocks of the program are on a cycle.
+func floorLoopBlocks(p *leanProgram) map[int]bool {
+	blocks := p.ex.prog.Blocks
+	succs := func(i int) []int {
+		switch t := blocks[i].Term; {
+		case t["jump"] != nil:
+			return []int{t["jump"].(int)}
+		case t["branch"] != nil:
+			return t["branch"].([]int)
+		}
+		return nil
+	}
+	out := make(map[int]bool)
+	for b := range blocks {
+		seen := make(map[int]bool)
+		var walk func(i int)
+		walk = func(i int) {
+			for _, s := range succs(i) {
+				if !seen[s] {
+					seen[s] = true
+					walk(s)
+				}
+			}
+		}
+		walk(b)
+		out[b] = seen[b]
+	}
+	return out
+}
+
+// floorGoesBack reports whether the walk of r takes a back edge.
+func floorGoesBack(p *leanProgram, r leanReport) bool {
+	from := r.Site[0]
+	for _, to := range r.Steps {
+		if p.ex.back[[2]int{from, to}] {
+			return true
+		}
+		from = to
+	}
+	return false
+}
+
 // check fails the test for each shape under its floor, scaled to the
 // number of programs the run had against the number the floors are written
 // for. It logs every count.
@@ -110,6 +196,14 @@ func (f floorCounts) check(t *testing.T, programs, forPrograms int) {
 		t.Logf("floor: %s: %d (at least %d)", name, f[name], want)
 		if f[name] < want {
 			t.Errorf("%s: %s", name, fmt.Sprintf("%d, want at least %d: the generator does not write this shape often enough", f[name], want))
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(floorMaxs)) {
+		have := f["skipped: "+name]
+		want := max(1, floorMaxs[name]*programs/forPrograms)
+		t.Logf("skipped: %s: %d (at most %d)", name, have, want)
+		if have > want {
+			t.Errorf("%s: %d programs left out of the comparison, want at most %d: the generator writes too many of them", name, have, want)
 		}
 	}
 }

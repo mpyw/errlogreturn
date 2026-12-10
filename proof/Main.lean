@@ -7,9 +7,13 @@ stdin is a JSON object naming a function and its arguments. Each line on stdout 
 function's result, as JSON.
 
 `walk` takes a `prog` and answers what the analyzer should report on it, which log calls
-have a run that logs and returns one value, and which the rejected φ-expanding rule would
-report. A `prog` that is not well-formed gets `wellFormed: false` and the first check
-it fails.
+have a run that logs and returns one value, which the rejected φ-expanding rule would
+report, and which the rejected rule that matches SSA values alone (`naive`) would.
+`withinBudget` says no log call's walk enters more blocks than the analyzer's step budget
+(`checkMaxSteps`) allows. The analyzer matches the model only there (`reportsWithin_eq`), so
+past it the model does not walk. A `prog` that is not well-formed gets `wellFormed: false` and the
+first check it fails; `scc` is set when that check is the one that no φ-node reads a φ-node
+of a block on a cycle with its own, which `swap_unsound` shows the analyzer gets wrong.
 -/
 
 open Lean (Json ToJson toJson)
@@ -68,13 +72,20 @@ def reportJson (P : Prog) (r : Report) : Json :=
 def walk (j : Json) : Except String Json := do
   let P ← parseProg (← j.getObjVal? "prog")
   match P.wfError with
-  | some why => return Json.mkObj [("wellFormed", toJson false), ("why", toJson why)]
+  | some why =>
+    return Json.mkObj [
+      ("wellFormed", toJson false), ("why", toJson why),
+      ("scc", toJson (P.wfCore && !P.checkScc))]
   | none =>
+    if !P.withinBudgetB checkMaxSteps then
+      return Json.mkObj [("wellFormed", toJson true), ("withinBudget", toJson false)]
     return Json.mkObj [
       ("wellFormed", toJson true),
+      ("withinBudget", toJson true),
       ("reports", toJson (P.reports.map (reportJson P))),
       ("genuine", toJson (P.genuine.map siteJson)),
-      ("expand", toJson (P.expandReports.map siteJson))]
+      ("expand", toJson (P.expandReports.map siteJson)),
+      ("naive", toJson ((P.reportsWith false).map (siteJson ·.site)))]
 
 def handle (line : String) : Json :=
   match (do

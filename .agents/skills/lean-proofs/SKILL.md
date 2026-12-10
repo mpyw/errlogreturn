@@ -11,7 +11,11 @@ The proofs port the analysis, not the framework: the semantics of a program is i
 
 ## Say what the model leaves out
 
-A theorem about every program covers the programs of its model, and no more. Say which ones are left out, in the doc comment of the file and in the PR. Today the model holds the programs with no cycle in the graph, with an opaque condition at each branch, and with the walk of one function. A loop, a call to another function, and the nil edge of `summaryNilEdge` are not in it. For a loop the walk needs more than a longer proof: the analyzer resolves a φ-node of a header that the walk enters later than the log, and the `fresh` rule decides what a value defined again is (its former spec `fresh_value` is readable at commit 6775fbe). A theorem about a cyclic graph needs its own definition of a run, not a longer trail.
+A theorem about every program covers the programs of its model, and no more. Say which ones are left out, in the doc comment of the file and in the PR. Today the model holds the programs of one function, with an opaque condition at each branch, and with cycles: a loop is a path that goes back to a block it has entered. A counter, and a branch that a counter decides, are not in it, so the loop-exit rule is not proved yet. A call to another function and the nil edge of `summaryNilEdge` are not in it either. `MustLog.lean` is about the programs with no cycle (`Prog.Forward`) and says so.
+
+A cycle needs more than a longer proof, and the model does three things for it. A call has the identity of the run it ran in (`Ident`: the call and the length of the run before it), so a call in a loop is a different error each time: this is the ground truth of the fresh-value rule (`fresh_new`). A run is a path from the entry along edges (`Trail`), and `Dom`, not an enumerated list of paths, says what a block that is on every path to another is. And a φ-node of a loop head that reads another φ-node of the head, as `prev, cur = cur, mk()` does, is outside the model (`WF.phiScc`): the analyzer resolves both by one edge and is wrong on it (`swap_unsound`), and the differential test leaves such a program out and counts it.
+
+The analyzer's walk gives up after `checkMaxSteps` blocks. The model walks every path, so a theorem about the analyzer's output has the budget as a hypothesis (`reportsWithin_eq`, `withinBudget`), and the differential test leaves out a program that is past it.
 
 ## Prove the form that refutes the rejected rule
 
@@ -25,7 +29,7 @@ Pair a miss with its theorem too. A rule that stays silent must say so: `identit
 
 ## Make well-formedness decidable
 
-A predicate that a generated program must meet is a hypothesis of every theorem. `Prog.wfB` is the check, and `wfB_sound` proves that it implies `WF`. The Go extractor feeds the model only what `elrmodel` answers `wellFormed` to, and fails loudly on the SSA it can't render, such as a loop, so that no program reaches a theorem that its hypotheses don't cover. A theorem may not assume what no check enforces.
+A predicate that a generated program must meet is a hypothesis of every theorem. `Prog.wfB` is the check, and `wfB_sound` proves that it implies `WF`. The Go extractor feeds the model only what `elrmodel` answers `wellFormed` to, and fails loudly on the SSA it can't render, such as a φ-node with a nil operand, so that no program reaches a theorem that its hypotheses don't cover. A theorem may not assume what no check enforces.
 
 ## Scope a witness to the theorem
 
@@ -45,7 +49,7 @@ Port the walk from `internal/check.go`, with the name of the Go function in each
 
 Expose the model in `Main.lean`. Seed a bug in `scripts/controls.sh` that each test must catch, in the Go code and in the Lean model. A bug in the model that the proofs pin fails `lake build`, so seed the one that the proofs hold for any value of, such as what `Main.lean` prints.
 
-A generator must vary every input the code branches on: the number of edges of a merge, nested merges, a log before and after a merge, a merge the return reads and one the log reads, and a return of another error. Give it a floor that fails the test when a shape is never generated. Without the floor, a branch that no input reaches passes every run. A missing model binary fails the test, so that a CI job that forgot to build it doesn't pass.
+A generator must vary every input the code branches on: the number of edges of a merge, nested merges, a log before and after a merge, a merge the return reads and one the log reads, a return of another error, and a loop whose body logs, returns, or hands its error to the return after it. Give it a floor that fails the test when a shape is never generated. Without the floor, a branch that no input reaches passes every run. A missing model binary fails the test, so that a CI job that forgot to build it doesn't pass.
 
 ## What Lean can't reach
 

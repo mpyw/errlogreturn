@@ -1,4 +1,5 @@
 import ErrLogReturn.Walk
+import ErrLogReturn.Wf
 
 /-!
 # Runs and walks
@@ -32,14 +33,6 @@ theorem Trail.suffix {A B : List BlockId} (h : Trail P (A ++ B)) (hB : B ≠ [])
       | nil => exact absurd rfl hB
       | cons b B => exact h.tail
     | cons a' A => exact h.tail
-
-theorem Trail.last {τ : List BlockId} (h : Trail P τ) : τ.getLast? = some 0 := by
-  induction h with
-  | entry => rfl
-  | @step p t τ h _ ih =>
-    cases τ with
-    | nil => simpa using ih
-    | cons q τ => simpa [List.getLast?_cons] using ih
 
 /-- A trail goes down: each block is later than the one before it. -/
 theorem Trail.pairwise (hf : ∀ p t, t ∈ P.succs p → p < t) {τ : List BlockId}
@@ -98,83 +91,20 @@ theorem walks_trail {σ : List BlockId} {b : BlockId} (hσ : σ.head? = some b) 
     simp only [Prog.walks, List.mem_cons, List.mem_flatMap] at hm
     rcases hm with rfl | ⟨s, hs, hm⟩
     · exact h
-    · apply ih (s :: steps) _ steps' hm
-      cases steps with
-      | nil =>
-        cases σ with
-        | nil => simp at hσ
-        | cons q σ' =>
-          simp at hσ; subst hσ
+    · by_cases hc : (s == b || steps.contains s) = true
+      · simp only [hc, ↓reduceIte, List.not_mem_nil] at hm
+      · simp only [hc, Bool.false_eq_true, ↓reduceIte] at hm
+        apply ih (s :: steps) _ steps' hm
+        cases steps with
+        | nil =>
+          cases σ with
+          | nil => simp at hσ
+          | cons q σ' =>
+            simp at hσ; subst hσ
+            simp at hs
+            exact Trail.step (by simpa using h) hs
+        | cons x xs =>
           simp at hs
           exact Trail.step (by simpa using h) hs
-      | cons x xs =>
-        simp at hs
-        exact Trail.step (by simpa using h) hs
-
-/-- Every walk of the right length is among the walks listed. -/
-theorem walks_complete (b : BlockId) : ∀ (n : Nat) (ext steps0 : List BlockId) (f : Nat),
-    ext.length = n → n ≤ f → Trail P (ext ++ steps0 ++ [b]) →
-      ext ++ steps0 ∈ P.walks b f steps0 := by
-  intro n
-  induction n with
-  | zero =>
-    intro ext steps0 f hl _ _
-    have : ext = [] := List.length_eq_zero_iff.mp hl
-    subst this
-    cases f <;> simp [Prog.walks]
-  | succ n ih =>
-    intro ext steps0 f hl hle h
-    obtain ⟨ext', e, rfl⟩ : ∃ ext' e, ext = ext' ++ [e] := by
-      rcases List.eq_nil_or_concat ext with h0 | ⟨L, e, h0⟩
-      · subst h0; simp at hl
-      · exact ⟨L, e, by simpa using h0⟩
-    obtain ⟨f, rfl⟩ : ∃ f', f = f' + 1 := ⟨f - 1, by simp at hl; omega⟩
-    simp only [List.length_append, List.length_cons, List.length_nil] at hl
-    have h' : Trail P (ext' ++ (e :: steps0) ++ [b]) := by simpa using h
-    have hsub : Trail P (e :: (steps0 ++ [b])) := by
-      have : ext' ++ [e] ++ steps0 ++ [b] = ext' ++ (e :: (steps0 ++ [b])) := by simp
-      rw [this] at h
-      exact h.suffix (by simp)
-    have hmem := ih ext' (e :: steps0) f (by omega) (by omega) h'
-    simp only [Prog.walks, List.mem_cons, List.mem_flatMap]
-    right
-    refine ⟨e, ?_, by simpa using hmem⟩
-    cases steps0 with
-    | nil => simpa using hsub.succ
-    | cons x xs => simpa using hsub.succ
-
-/-- Every run is among the trails listed. -/
-theorem Trail.mem_trails (hn : 0 < P.n) (hf : ∀ p t, t ∈ P.succs p → p < t ∧ t < P.n)
-    {τ : List BlockId} (h : Trail P τ) : τ ∈ P.trails := by
-  have hlast := h.last
-  obtain ⟨ys, hys⟩ := List.getLast?_eq_some_iff.mp hlast
-  obtain ⟨t, τ', rfl⟩ : ∃ t τ', τ = t :: τ' := by
-    cases τ with
-    | nil => simp at hlast
-    | cons t τ' => exact ⟨t, τ', rfl⟩
-  have hlen := Trail.length_le (fun p t hs => (hf p t hs).1) h
-  have hlt : @LT.lt Nat _ t P.n := h.lt_n hn hf
-  unfold Prog.trails
-  rw [List.mem_map]
-  refine ⟨ys, ?_, hys.symm⟩
-  have hc := walks_complete (P := P) 0 ys.length ys [] P.n rfl ?_ (by simpa [← hys] using h)
-  · simpa using hc
-  · rw [hys] at hlen
-    simp at hlen
-    omega
-
-/-- Every block is entered by some run. -/
-theorem Trail.exists (hf : ∀ p t, t ∈ P.succs p → p < t ∧ t < P.n)
-    (hr : ∀ t, 0 < t → t < P.n → ∃ p, t ∈ P.succs p) :
-    ∀ t, t < P.n → ∃ τ, Trail P (t :: τ) := by
-  intro t
-  induction t using Nat.strongRecOn with
-  | _ t ih =>
-    intro ht
-    rcases Nat.eq_zero_or_pos t with rfl | hpos
-    · exact ⟨[], Trail.entry⟩
-    · obtain ⟨p, hp⟩ := hr t hpos ht
-      obtain ⟨τ, hτ⟩ := ih p (hf p t hp).1 (Nat.lt_trans (hf p t hp).1 ht)
-      exact ⟨p :: τ, hτ.step hp⟩
 
 end ErrLogReturn
