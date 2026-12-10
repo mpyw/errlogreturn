@@ -107,11 +107,36 @@ jobs:
         with:
           go-version-file: go.mod
 
+      # ~/.elan holds elan and the toolchain that lean-toolchain names, so a
+      # hit skips the download. The key changes with the toolchain.
+      - name: Cache the Lean toolchain
+        id: elan
+        uses: actions/cache@v6
+        with:
+          path: ~/.elan
+          key: elan-${{ runner.os }}-${{ hashFiles('proof/lean-toolchain') }}
+
       - name: Install elan
+        if: steps.elan.outputs.cache-hit != 'true'
         run: |
           curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
             | sh -s -- -y --default-toolchain none
-          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Put elan on the path
+        run: echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      # .lake/build holds the built proofs and elrmodel. Lake rebuilds a module
+      # when the hash of its source or of what it imports changes, so the
+      # restore key lets a change to one file rebuild that file and what
+      # imports it, not the whole library. The exact key also hashes every
+      # source, which makes a run with no change to proof/ a plain restore.
+      - name: Cache the built proofs
+        uses: actions/cache@v6
+        with:
+          path: proof/.lake
+          key: lake-${{ runner.os }}-${{ hashFiles('proof/lean-toolchain', 'proof/lake-manifest.json', 'proof/lakefile.toml') }}-${{ hashFiles('proof/**/*.lean', '!proof/.lake/**') }}
+          restore-keys: |
+            lake-${{ runner.os }}-${{ hashFiles('proof/lean-toolchain', 'proof/lake-manifest.json', 'proof/lakefile.toml') }}-
 
       - name: Build the Lean model
         working-directory: proof
