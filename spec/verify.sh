@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Verify every FSL spec. Four of them model the designs the analysis replaced.
+# Verify every FSL spec. Two of them model the designs the analysis replaced.
 # Each holds a reachable whose witness is the false report that the old rule
 # makes. See spec/README.md.
 #
@@ -26,7 +26,7 @@ field() {
 proving=(fresh_value phi_identity must_log loop_exit)
 ## These model replaced rules. They hold only reachables, so there is nothing to
 ## prove by induction. A bounded run must witness every reachable.
-bounded=(fresh_value_naive phi_expand must_log_may loop_exit_naive)
+bounded=(fresh_value_naive loop_exit_naive)
 
 status=0
 

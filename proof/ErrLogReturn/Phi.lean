@@ -3,7 +3,7 @@ import ErrLogReturn.Sound
 /-!
 # Worlds for the φ rules
 
-`spec/phi_identity.fsl` and `spec/phi_expand.fsl` check one program with one φ-node of two
+`spec/phi_identity.fsl` checks one program with one φ-node of two
 edges. `sound` covers every program. The worlds here are programs of the specs, and bigger
 ones, each passed through the theorems:
 
@@ -46,7 +46,8 @@ theorem identity_misses :
 
 /-- **The rejected rule is wrong.** Expanding a φ-node that no walk entered to all of its
 edges reports this log call, and the run that took the edge of the new error logs that
-error and returns `s`: `ReportsAnUnloggedError` of `phi_expand.fsl`. -/
+error and returns `s`. usememos/memos `store/attachment.go` was reported for this shape.
+It replaced `spec/phi_expand.fsl`. -/
 theorem expand_unsound :
     phiWorld.wfB = true ∧ (3, 0) ∈ phiWorld.expandReports ∧
     ∃ σ, Trail phiWorld σ ∧ σ.head? = some 3 ∧ ¬ phiWorld.Same σ σ 3 := by

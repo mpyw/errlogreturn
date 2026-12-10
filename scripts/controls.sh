@@ -83,7 +83,7 @@ control "a merge entered after the log is not resolved" internal/check.go \
     's/if pred >= 0 && pred < len\(phi\.Edges\) \{/if false \&\& pred >= 0 \&\& pred < len(phi.Edges) {/' \
     go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
 # A merge the walk has not entered stands for itself (walker.visit). The
-# rejected rule expanded it to all of its edges: spec/phi_expand.fsl.
+# rejected rule expanded it to all of its edges: Phi.expand_unsound.
 control "a merge the walk has not entered stands for all its edges" internal/walker.go \
     's/case w\.expand:/case w.expand || w.must == nil:/' \
     go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk

@@ -94,7 +94,7 @@ def Prog.reports (P : Prog) : List Report :=
 
 /-! ## What the analyzer replaced
 
-`spec/phi_expand.fsl`: the first rule expanded a φ-node that no walk entered to all
+The first rule expanded a φ-node that no walk entered to all
 of its edges, so that a log call of it counted as a log call of each. -/
 
 /-- The φ-node that defines `x`, in any block. -/

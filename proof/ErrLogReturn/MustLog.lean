@@ -60,7 +60,7 @@ def Prog.allPaths (P : Prog) (gen : BlockId → Bool) : Nat → BlockId → Bool
   | 0, _ => false
   | f + 1, b => gen b || (!(P.preds b).isEmpty && (P.preds b).all fun q => P.allPaths gen f q)
 
-/-- `gen` holds in a block on some path to `b`: the rule of `spec/must_log_may.fsl`. -/
+/-- `gen` holds in a block on some path to `b`: the rejected may rule. -/
 def Prog.somePath (P : Prog) (gen : BlockId → Bool) : Nat → BlockId → Bool
   | 0, _ => false
   | f + 1, b => gen b || (P.preds b).any fun q => P.somePath gen f q
@@ -77,7 +77,7 @@ def Prog.mustLogs (P : Prog) (p : ValId) : Bool :=
   !P.returnBlocks.isEmpty &&
     P.returnBlocks.all fun r => P.allPaths (P.genBy (P.carries p (P.n + 1))) P.n r
 
-/-- The rejected rule of `spec/must_log_may.fsl`: a helper logs `p` when some path logs it. -/
+/-- The rejected may rule: a helper logs `p` when some path logs it. -/
 def Prog.mayLogs (P : Prog) (p : ValId) : Bool :=
   P.returnBlocks.any fun r => P.somePath (P.genBy (P.carries p (P.n + 1))) P.n r
 
@@ -283,7 +283,7 @@ theorem mustLogs_sound (hwf : WF P) {p : ValId} (hp : P.IsInput p) (h : P.mustLo
 
 /-! ## The rejected rules
 
-`spec/must_log_may.fsl` rejects a helper that logs on some path, and the `Merged` shape of
+The may rule counts a helper that logs on some path, and the `Merged` shape of
 `spec/must_log.fsl` rejects a merge that counts when one edge carries the input. Each world
 below is a helper that the rejected rule says logs `p`, and a run that returns without
 logging it. The summary of the analyzer says neither of them logs. -/
@@ -331,7 +331,7 @@ theorem mergeWorld_unlogged : ¬ mergeWorld.Logged [3, 2, 0] 1 := by
     simp [mergeWorld, Prog.block?] at hb <;> subst hb <;> simp at hl <;> subst hl <;>
     revert hv <;> decide
 
-/-- **`must_log_may.fsl`: the may rule is wrong.** A helper that logs on one path only is
+/-- **The may rule is wrong.** It replaced `spec/must_log_may.fsl`. A helper that logs on one path only is
 said to log by the may rule, and not by the summary. On the other path it returns
 without a log call: `SummarySaysLogsButHelperDidNot`. -/
 theorem may_unsound :

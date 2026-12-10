@@ -15,7 +15,7 @@ A theorem about every program covers the programs of its model, and no more. Say
 
 ## Prove the form that refutes the rejected rule
 
-`sound` says that a report holds on every run that reaches the log call, whatever happened before it. The weaker statement, that some run logs and returns the same error, is true of the rejected rule that expands a φ-node (`spec/phi_expand.fsl`) in the program where that rule reports a false report, since another run is genuine. Pick the form that the rejected rule fails, and check that it does: `Phi.expand_unsound` is the program and the run.
+`sound` says that a report holds on every run that reaches the log call, whatever happened before it. The weaker statement, that some run logs and returns the same error, is true of the rejected rule that expands a φ-node in the program where that rule reports a false report, since another run is genuine. Pick the form that the rejected rule fails, and check that it does: `Phi.expand_unsound` is the program and the run.
 
 ## Pair a rule with its counterexample
 
