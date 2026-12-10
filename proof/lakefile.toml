@@ -1,0 +1,10 @@
+name = "ErrLogReturn"
+defaultTargets = ["ErrLogReturn", "elrmodel"]
+
+[[lean_lib]]
+name = "ErrLogReturn"
+
+# The model as a program, which the Go differential tests run.
+[[lean_exe]]
+name = "elrmodel"
+root = "Main"

@@ -1,0 +1,148 @@
+import ErrLogReturn.Wf
+
+/-!
+# The path walk
+
+The port of `checkReturned` and the walker's errors mode (`internal/check.go`,
+`internal/walker.go`), for the program model.
+
+From a log call the walk follows every path of the program to a return. Entering a
+block resolves its φ-nodes to the edge the path came in on (`checkWalk.enter`). A
+φ-node of a block the path has not entered after the log is not resolved, and stands
+for itself (`walker.visit`, the `default: w.mark(v)` arm of `*ssa.Phi`). A return is
+reported when the error it returns, traced back through the resolved φ-nodes, is the
+value the log call logged.
+
+Each name below says which Go code it follows. The model has no condition the walk
+decides, no loop, and no wrapper call, so `checkWalk.seen`, `loop.Exits` and
+`walkerFromCall` have nothing to do here.
+-/
+
+namespace ErrLogReturn
+
+/-- The φ-nodes a walk resolved. `τ` is the trail of the walk, the latest block
+first, and ends at the block of the log call, which the walk did not enter, so its
+φ-nodes stay unresolved (`checkWalk.phis`, filled by `checkWalk.enter`).
+
+The first block of `τ` that has a φ-node for `x` gives its operand on the edge the
+walk took, which is the block that follows it in `τ`. -/
+def Prog.resolved (P : Prog) : List BlockId → ValId → Option ValId
+  | t :: p :: rest, x =>
+    match P.phiOf t x with
+    | some φ => φ.edge p
+    | none => P.resolved (p :: rest) x
+  | _, _ => none
+
+/-- How a value is traced back: through each resolved φ-node to the value it takes,
+and no further than a value that nothing resolves. The list ends at the origin
+(`walker.visit`). A φ-node that resolves in a circle has no origin. -/
+def trace (res : ValId → Option ValId) : Nat → ValId → Option (List ValId)
+  | 0, _ => none
+  | n + 1, x =>
+    match res x with
+    | some e => (trace res n e).map (x :: ·)
+    | none => some [x]
+
+/-- One report: a log call, and a path from it to a return that hands back what it
+logged. `steps` are the blocks the walk entered after the log's block, the latest
+first. -/
+structure Report where
+  /-- The log call: its block and its index in the body. -/
+  site : BlockId × Nat
+  /-- The value the log call logs. -/
+  logged : ValId
+  /-- The block of the return. -/
+  ret : BlockId
+  steps : List BlockId
+  /-- The returned value, then each value it was traced to, ending at the logged one. -/
+  chain : List ValId
+  deriving Repr
+
+/-- Whether the walk `steps` from block `b` reaches a return that hands back `v`,
+and the chain that shows it. -/
+def Prog.hands (P : Prog) (b : BlockId) (v : ValId) (steps : List BlockId) : Option (List ValId) :=
+  match P.returns (steps ++ [b]) with
+  | none => none
+  | some w =>
+    match trace (P.resolved (steps ++ [b])) (P.n + 1) w with
+    | some ch => if ch.getLast? == some v then some ch else none
+    | none => none
+
+/-- The report of the log call at index `i` of block `b`, which logs `v`: the first
+walk that reaches a return handing `v` back. -/
+def Prog.report (P : Prog) (b i : Nat) (v : ValId) : Option Report :=
+  (P.walks b P.n []).findSome? fun steps =>
+    (P.hands b v steps).map fun ch =>
+      { site := (b, i), logged := v, ret := (steps ++ [b]).headD b, steps, chain := ch }
+
+/-- The log calls of a body, with their index, from index `k`. -/
+def logsFrom : Nat → List Instr → List (Nat × ValId)
+  | _, [] => []
+  | k, .log a :: rest => (k, a) :: logsFrom (k + 1) rest
+  | k, .call _ :: rest => logsFrom (k + 1) rest
+
+/-- Every log call: its block, its index, and the value it logs. -/
+def Prog.sites (P : Prog) : List (BlockId × Nat × ValId) :=
+  (List.range P.n).flatMap fun b =>
+    match P.block? b with
+    | none => []
+    | some blk => (logsFrom 0 blk.body).map fun (i, a) => (b, i, a)
+
+/-- What the analyzer reports: the log calls that have a report. -/
+def Prog.reports (P : Prog) : List Report :=
+  P.sites.filterMap fun (b, i, v) => P.report b i v
+
+/-! ## What the analyzer replaced
+
+`spec/phi_expand.fsl`: the first rule expanded a φ-node that no walk entered to all
+of its edges, so that a log call of it counted as a log call of each. -/
+
+/-- The φ-node that defines `x`, in any block. -/
+def Prog.phiAny (P : Prog) (x : ValId) : Option Phi :=
+  P.blocks.findSome? fun blk => blk.phis.find? (·.dst == x)
+
+/-- What the expanding rule says a log call of `x` logged: `x`, and what each edge of
+a φ-node `x` is says it logged. -/
+def Prog.expanded (P : Prog) : Nat → ValId → List ValId
+  | 0, x => [x]
+  | n + 1, x =>
+    x :: match P.phiAny x with
+      | some φ => φ.edges.flatMap fun e => P.expanded n e.2
+      | none => []
+
+/-- The log call at `b` that logs `v`, under the expanding rule: the walk reaches a
+return whose origin is anything the expansion of `v` holds. -/
+def Prog.expandHands (P : Prog) (b : BlockId) (v : ValId) (steps : List BlockId) : Bool :=
+  match P.returns (steps ++ [b]) with
+  | none => false
+  | some w =>
+    match trace (P.resolved (steps ++ [b])) (P.n + 1) w with
+    | some ch => (ch.getLast?).any fun u => (P.expanded (P.n + 1) v).contains u
+    | none => false
+
+def Prog.expandReports (P : Prog) : List (BlockId × Nat) :=
+  (P.sites.filter fun (b, _, v) => (P.walks b P.n []).any (P.expandHands b v)).map fun (b, i, _) => (b, i)
+
+/-! ## What happens at run time -/
+
+/-- The log call of `b` that logs `v` runs at the end of `σ`, the run goes on to `τ`
+and returns, and the value it returns is the one the log call logged. -/
+def Prog.Same (P : Prog) (σ τ : List BlockId) (v : ValId) : Prop :=
+  σ <:+ τ ∧ ∃ w id, P.returns τ = some w ∧ P.val σ v = some id ∧ P.val τ w = some id
+
+/-- `Same`, decided over the runs of the program. -/
+def Prog.genuineB (P : Prog) (b : BlockId) (v : ValId) : Bool :=
+  P.trails.any fun τ =>
+    match P.returns τ with
+    | none => false
+    | some w =>
+      let σ := τ.dropWhile (· != b)
+      match P.val σ v, P.val τ w with
+      | some a, some c => a == c
+      | _, _ => false
+
+/-- The log calls some run of which logs a value that it then returns. -/
+def Prog.genuine (P : Prog) : List (BlockId × Nat) :=
+  (P.sites.filter fun (b, _, v) => P.genuineB b v).map fun (b, i, _) => (b, i)
+
+end ErrLogReturn
