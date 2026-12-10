@@ -87,6 +87,21 @@ control "a merge entered after the log is not resolved" internal/check.go \
 control "a merge the walk has not entered stands for all its edges" internal/walker.go \
     's/case w\.expand:/case w.expand || w.must == nil:/' \
     go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+# The return is read through the merges the walk resolved, and the walk
+# follows every edge of a branch, and a block it entered again for another
+# state of what was logged is not skipped (checkSeen).
+control "a return is read without the resolved merges" internal/check.go \
+    's/(c\.walkerErrs\(fn, \[\]ssa\.Value\{r\}, ret, )phis(, via, along\))/${1}nil${2}/' \
+    go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+control "the walk follows only the first edge of a branch" internal/check.go \
+    's/for _, s := range cond\.Succs\(b, w\.phis, known\) \{/for _, s := range cond.Succs(b, w.phis, known)[:min(1, len(b.Succs))] {/' \
+    go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+control "a block is seen once whatever the path has done" internal/check.go \
+    's/return checkSeen\{b: s, hash: h\}/return checkSeen{b: s}/' \
+    go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+control "a return after the log in its own block is skipped" internal/check.go \
+    's/for _, in := range b\.Instrs\[from:\] \{\n\t\tret, ok := in\.\(\*ssa\.Return\)/for _, in := range b.Instrs[from+1:] {\n\t\tret, ok := in.(*ssa.Return)/' \
+    go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
 # The proofs hold for any text Main.lean prints, so only the differential
 # test sees a bug in it: the floors count what it prints, and the test
 # holds each return and each log call to the analyzer's.

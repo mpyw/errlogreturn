@@ -73,7 +73,9 @@ func (f genFunc) genVar(i int) string {
 }
 
 // genMaxPaths bounds the runs of a generated function. The model walks every
-// path, so this keeps its time in check.
+// path, so this keeps its time in check. It also keeps the analyzer clear of
+// checkMaxSteps in internal/check.go, which the model does not have: past it
+// the analyzer walks each block once and can miss a report that the model gives.
 const genMaxPaths = 256
 
 // genGen holds the random source of one package, and the size of the function
