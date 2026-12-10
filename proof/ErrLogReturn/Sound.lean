@@ -337,7 +337,7 @@ theorem mem_reports {r : Report} (hr : r ∈ P.reports) :
       · simp only [hl, ite_true, Option.some.injEq] at hch
         subst hch
         refine ⟨hs, hsteps, w, ?_, ?_⟩
-        · simp [hw]
+        · simp
         · simp only [beq_iff_eq] at hl
           simpa using trace_resolves _ _ _ _ ht hl
       · simp [hl] at hch

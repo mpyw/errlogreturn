@@ -2,17 +2,27 @@ import ErrLogReturn
 
 -- verify.sh reads what these print: each theorem may rest only on Lean's
 -- standard axioms, so none of them is proved with sorry.
+#print axioms ErrLogReturn.allPaths_logged
 #print axioms ErrLogReturn.block_lt
+#print axioms ErrLogReturn.block_of_lt
 #print axioms ErrLogReturn.Block.mem_defs_call
 #print axioms ErrLogReturn.Block.mem_defs_phi
+#print axioms ErrLogReturn.carries_val
 #print axioms ErrLogReturn.expand_unsound
 #print axioms ErrLogReturn.head_cons
 #print axioms ErrLogReturn.identity_misses
 #print axioms ErrLogReturn.identity_silent
 #print axioms ErrLogReturn.logsFrom_mem
+#print axioms ErrLogReturn.may_unsound
 #print axioms ErrLogReturn.mem_reports
+#print axioms ErrLogReturn.merge_any_edge_unsound
 #print axioms ErrLogReturn.merge_reports_hold
+#print axioms ErrLogReturn.mergeWorld_unlogged
+#print axioms ErrLogReturn.mergeWorld_wf
+#print axioms ErrLogReturn.mustLogs_nonvacuous
+#print axioms ErrLogReturn.mustLogs_sound
 #print axioms ErrLogReturn.nestedWorld_wf
+#print axioms ErrLogReturn.phiAny_phiOf
 #print axioms ErrLogReturn.phiOf_defs
 #print axioms ErrLogReturn.phiOf_mem
 #print axioms ErrLogReturn.phiWorld_wf
@@ -21,6 +31,8 @@ import ErrLogReturn
 #print axioms ErrLogReturn.resolved_dst
 #print axioms ErrLogReturn.returns_append
 #print axioms ErrLogReturn.sites_mem
+#print axioms ErrLogReturn.someWorld_unlogged
+#print axioms ErrLogReturn.someWorld_wf
 #print axioms ErrLogReturn.sound
 #print axioms ErrLogReturn.succs_of_not_lt
 #print axioms ErrLogReturn.threeWorld_wf
@@ -38,6 +50,7 @@ import ErrLogReturn
 #print axioms ErrLogReturn.Trail.tail
 #print axioms ErrLogReturn.val_call
 #print axioms ErrLogReturn.val_defined
+#print axioms ErrLogReturn.val_input
 #print axioms ErrLogReturn.val_other
 #print axioms ErrLogReturn.val_phi
 #print axioms ErrLogReturn.val_resolved
