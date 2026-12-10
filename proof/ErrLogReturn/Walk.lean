@@ -1,4 +1,4 @@
-import ErrLogReturn.Wf
+import ErrLogReturn.Model
 
 /-!
 # The path walk
@@ -13,9 +13,15 @@ for itself (`walker.visit`, the `default: w.mark(v)` arm of `*ssa.Phi`). A retur
 reported when the error it returns, traced back through the resolved φ-nodes, is the
 value the log call logged.
 
+The walk enters a block once. It does not take an edge into a block it has entered, nor
+into the block of the log call (`checkWalk.block`: "A path enters a block once. Round a
+loop, the fresh-value rule has already judged it."). What it enters again around a loop is
+judged by the fresh-value rule: an origin that a block of the path defines again is a new
+error and does not match (`checkShares`, the `fresh` argument).
+
 Each name below says which Go code it follows. The model has no condition the walk
-decides, no loop, and no wrapper call, so `checkWalk.seen`, `loop.Exits` and
-`walkerFromCall` have nothing to do here.
+decides, and no wrapper call, so `checkWalk.seen` and `walkerFromCall` have nothing to do
+here.
 -/
 
 namespace ErrLogReturn
@@ -43,6 +49,15 @@ def trace (res : ValId → Option ValId) : Nat → ValId → Option (List ValId)
     | some e => (trace res n e).map (x :: ·)
     | none => some [x]
 
+/-- The walks from block `b`: every path along edges that enters no block twice and
+does not enter `b` again, as the blocks entered after `b`, the latest first. `cur`
+starts at `b`. -/
+def Prog.walks (P : Prog) (b : BlockId) : Nat → List BlockId → List (List BlockId)
+  | 0, steps => [steps]
+  | n + 1, steps =>
+    steps :: (P.succs (steps.headD b)).flatMap fun s =>
+      if s == b || steps.contains s then [] else P.walks b n (s :: steps)
+
 /-- One report: a log call, and a path from it to a return that hands back what it
 logged. `steps` are the blocks the walk entered after the log's block, the latest
 first. -/
@@ -58,21 +73,32 @@ structure Report where
   chain : List ValId
   deriving Repr
 
+/-- The origin `u` is defined by a block of the walk: the walk entered it again after the
+log, so the value is a new one (`checkShares`: `checkIn(fresh, in.Block())`). -/
+def Prog.redefined (P : Prog) (steps : List BlockId) (u : ValId) : Bool :=
+  steps.any fun t =>
+    match P.block? t with
+    | some blk => blk.defs.contains u
+    | none => false
+
 /-- Whether the walk `steps` from block `b` reaches a return that hands back `v`,
-and the chain that shows it. -/
-def Prog.hands (P : Prog) (b : BlockId) (v : ValId) (steps : List BlockId) : Option (List ValId) :=
+and the chain that shows it. With `fresh` set, an origin that the walk defines again does
+not count; without it, this is the rule that compared SSA values alone. -/
+def Prog.handsWith (P : Prog) (fresh : Bool) (b : BlockId) (v : ValId) (steps : List BlockId) :
+    Option (List ValId) :=
   match P.returns (steps ++ [b]) with
   | none => none
   | some w =>
     match trace (P.resolved (steps ++ [b])) (P.n + 1) w with
-    | some ch => if ch.getLast? == some v then some ch else none
+    | some ch =>
+      if ch.getLast? == some v && !(fresh && P.redefined steps v) then some ch else none
     | none => none
 
 /-- The report of the log call at index `i` of block `b`, which logs `v`: the first
 walk that reaches a return handing `v` back. -/
-def Prog.report (P : Prog) (b i : Nat) (v : ValId) : Option Report :=
+def Prog.reportWith (P : Prog) (fresh : Bool) (b i : Nat) (v : ValId) : Option Report :=
   (P.walks b P.n []).findSome? fun steps =>
-    (P.hands b v steps).map fun ch =>
+    (P.handsWith fresh b v steps).map fun ch =>
       { site := (b, i), logged := v, ret := (steps ++ [b]).headD b, steps, chain := ch }
 
 /-- The log calls of a body, with their index, from index `k`. -/
@@ -89,8 +115,11 @@ def Prog.sites (P : Prog) : List (BlockId × Nat × ValId) :=
     | some blk => (logsFrom 0 blk.body).map fun (i, a) => (b, i, a)
 
 /-- What the analyzer reports: the log calls that have a report. -/
-def Prog.reports (P : Prog) : List Report :=
-  P.sites.filterMap fun (b, i, v) => P.report b i v
+def Prog.reportsWith (P : Prog) (fresh : Bool) : List Report :=
+  P.sites.filterMap fun (b, i, v) => P.reportWith fresh b i v
+
+def Prog.report (P : Prog) := P.reportWith true
+def Prog.reports (P : Prog) := P.reportsWith true
 
 /-! ## What the analyzer replaced
 
@@ -117,7 +146,8 @@ def Prog.expandHands (P : Prog) (b : BlockId) (v : ValId) (steps : List BlockId)
   | none => false
   | some w =>
     match trace (P.resolved (steps ++ [b])) (P.n + 1) w with
-    | some ch => (ch.getLast?).any fun u => (P.expanded (P.n + 1) v).contains u
+    | some ch => (ch.getLast?).any fun u =>
+        (P.expanded (P.n + 1) v).contains u && !P.redefined steps u
     | none => false
 
 def Prog.expandReports (P : Prog) : List (BlockId × Nat) :=
@@ -130,9 +160,18 @@ and returns, and the value it returns is the one the log call logged. -/
 def Prog.Same (P : Prog) (σ τ : List BlockId) (v : ValId) : Prop :=
   σ <:+ τ ∧ ∃ w id, P.returns τ = some w ∧ P.val σ v = some id ∧ P.val τ w = some id
 
-/-- `Same`, decided over the runs of the program. -/
-def Prog.genuineB (P : Prog) (b : BlockId) (v : ValId) : Bool :=
-  P.trails.any fun τ =>
+/-- The runs of `k + 1` blocks. -/
+def Prog.layer (P : Prog) : Nat → List (List BlockId)
+  | 0 => [[0]]
+  | k + 1 => (P.layer k).flatMap fun τ => (P.succs (τ.headD 0)).map (· :: τ)
+
+/-- The runs that enter at most `K` blocks. -/
+def Prog.runs (P : Prog) (K : Nat) : List (List BlockId) :=
+  (List.range K).flatMap P.layer
+
+/-- `Same`, decided over the runs of at most `K` blocks. -/
+def Prog.genuineB (P : Prog) (K : Nat) (b : BlockId) (v : ValId) : Bool :=
+  (P.runs K).any fun τ =>
     match P.returns τ with
     | none => false
     | some w =>
@@ -141,8 +180,10 @@ def Prog.genuineB (P : Prog) (b : BlockId) (v : ValId) : Bool :=
       | some a, some c => a == c
       | _, _ => false
 
-/-- The log calls some run of which logs a value that it then returns. -/
+/-- The log calls that some run of at most `n + 1` blocks logs, and then returns what it
+logged. A run that goes round a loop is longer than that, so a loop's log call may be missing
+from it. -/
 def Prog.genuine (P : Prog) : List (BlockId × Nat) :=
-  (P.sites.filter fun (b, _, v) => P.genuineB b v).map fun (b, i, _) => (b, i)
+  (P.sites.filter fun (b, _, v) => P.genuineB (P.n + 1) b v).map fun (b, i, _) => (b, i)
 
 end ErrLogReturn

@@ -42,7 +42,7 @@ theorem identity_misses :
     ∃ σ, Trail phiWorld σ ∧ σ.head? = some 3 ∧ phiWorld.Same σ σ 3 := by
   refine ⟨identity_silent, [3, 2, 0], ?_, rfl, ?_⟩
   · exact Trail.step (Trail.step Trail.entry (by decide)) (by decide)
-  · refine ⟨List.suffix_refl _, 1, 1, by decide, by decide, by decide⟩
+  · refine ⟨List.suffix_refl _, 1, (1, 0), by decide, by decide, by decide⟩
 
 /-- **The rejected rule is wrong.** Expanding a φ-node that no walk entered to all of its
 edges reports this log call, and the run that took the edge of the new error logs that
@@ -55,14 +55,14 @@ theorem expand_unsound :
   · exact Trail.step (Trail.step Trail.entry (by decide)) (by decide)
   · rintro ⟨_, w, id, h1, h2, h3⟩
     have e1 : phiWorld.returns [3, 1, 0] = some 1 := by decide
-    have e2 : phiWorld.val [3, 1, 0] 3 = some 2 := by decide
-    have e3 : phiWorld.val [3, 1, 0] 1 = some 1 := by decide
+    have e2 : phiWorld.val [3, 1, 0] 3 = some (2, 1) := by decide
+    have e3 : phiWorld.val [3, 1, 0] 1 = some (1, 0) := by decide
     rw [e1] at h1
     cases h1
     rw [e2] at h2
     cases h2
     rw [e3] at h3
-    cases h3
+    exact absurd h3 (by decide)
 
 /-- A log call, then a merge of three edges that the walk enters after it, and a return
 of the merge:
