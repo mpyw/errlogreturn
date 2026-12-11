@@ -48,12 +48,16 @@ control() {
         failed=1
         return
     fi
-    local backup
+    local backup unmatched
     backup=$(mktemp)
     cp "$file" "$backup"
+    unmatched=$(unmatched_clause "$file" "$subst")
     perl -0pi -e "$subst" "$file"
     if cmp -s "$file" "$backup"; then
         echo "INCONCLUSIVE $name: the bug no longer applies to $file"
+        failed=1
+    elif [ -n "$unmatched" ]; then
+        echo "INCONCLUSIVE $name: part of the bug no longer applies to $file: $unmatched"
         failed=1
     elif $lean && ! rebuild_lean; then
         echo "BROKEN $name: the Lean model doesn't build with the bug, so lake build catches it, not the check"
@@ -70,6 +74,26 @@ control() {
         echo "BROKEN $name: the Lean model doesn't build once $file is restored"
         failed=1
     fi
+}
+
+# unmatched_clause <file> <perl substitution> prints the first s/// of a substitution
+# that changes nothing in the file. A bug of several clauses of which one has stopped
+# matching is a weaker bug, and the check may catch it for another reason, or not.
+unmatched_clause() {
+    perl -0e '
+        my ($file, $subst) = @ARGV;
+        open my $fh, "<", $file or die "$file: $!";
+        local $/;
+        my $orig = <$fh>;
+        for my $clause (split m{(?<=/); (?=s/)}, $subst) {
+            my $text = $orig;
+            eval "\$text =~ $clause; 1" or die "$clause: $@";
+            if ($text eq $orig) {
+                print $clause;
+                last;
+            }
+        }
+    ' "$1" "$2"
 }
 
 rebuild_lean() { (cd proof && lake build elrmodel >/dev/null 2>&1); }
@@ -117,7 +141,7 @@ control "the walk enters a block it has entered" internal/check.go \
 # Floors: a generator that stops writing a shape fails the test, instead of
 # passing it by not trying.
 control "the generator writes no loop" internal/leanwalk/gen_test.go \
-    's/if depth < g\.depth && g\.loops < 2 \{/if false {/; s/case g\.genPick\(22\):\n\t\tf\.body = append\(f\.body, g\.genLoopMotif\(\)\.\.\.\)/case false:\n\t\tf.body = append(f.body, g.genLoopMotif()...)/' \
+    's/if depth < g\.depth && g\.loops < 2 && !g\.helper \{/if false {/; s/case !g\.helper && g\.genPick\(22\):\n\t\tf\.body = append\(f\.body, g\.genLoopMotif\(\)\.\.\.\)/case false:\n\t\tf.body = append(f.body, g.genLoopMotif()...)/' \
     go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
 # The proofs hold for any text Main.lean prints, so only the differential
 # test sees a bug in it: the floors count what it prints, and the test
@@ -154,7 +178,7 @@ control "a test after the log is read at the value before it" internal/loop/loop
     's/\tif after \{\n\t\tlast \+= step\n\t\}/\tif false {\n\t\tlast += step\n\t}/' \
     go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
 control "the generator writes no counted loop" internal/leanwalk/gen_test.go \
-    's/case g\.genPick\(20\):\n\t\tf\.body = append\(f\.body, g\.genRetryMotif\(\)\.\.\.\)/case false:\n\t\tf.body = append(f.body, g.genRetryMotif()...)/; s/if g\.genPick\(45\) \{\n\t\ts\.count = /if false {\n\t\ts.count = /; s/if g\.genPick\(35\) \{\n\t\treturn g\.genCountHeader\(\)/if false {\n\t\treturn g.genCountHeader()/' \
+    's/case !g\.helper && g\.genPick\(20\):\n\t\tf\.body = append\(f\.body, g\.genRetryMotif\(\)\.\.\.\)/case false:\n\t\tf.body = append(f.body, g.genRetryMotif()...)/; s/if g\.genPick\(45\) \{\n\t\ts\.count = /if false {\n\t\ts.count = /; s/if g\.genPick\(35\) \{\n\t\treturn g\.genCountHeader\(\)/if false {\n\t\treturn g.genCountHeader()/' \
     go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
 control --lean "the Lean model reports with the rejected rule that takes every exit of a loop" proof/Main.lean \
     's/\("reports", toJson \(P\.reports\.map/("reports", toJson ((P.reportsWith true false).map/' \
