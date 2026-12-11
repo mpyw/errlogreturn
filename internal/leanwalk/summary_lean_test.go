@@ -8,7 +8,6 @@ import (
 	"maps"
 	"math/rand/v2"
 	"slices"
-	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -272,7 +271,6 @@ func (f floorCounts) addSummary(h *summaryHelper) {
 func (f floorCounts) checkSummary(t *testing.T, helpers, forHelpers int) {
 	t.Helper()
 	names := slices.Sorted(maps.Keys(summaryFloorMins))
-	sort.Strings(names)
 	for _, name := range names {
 		want := max(1, summaryFloorMins[name]*helpers/forHelpers)
 		t.Logf("floor: %s: %d (at least %d)", name, f[name], want)
