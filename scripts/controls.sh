@@ -168,6 +168,48 @@ control "the Lean port reads the guard at the value before the last" proof/ErrLo
     's/\| \.cmp _ op k => op\.holds last k == yes/| .cmp _ op k => op.holds (last - 1) k == yes/' \
     bash -c 'cd proof && lake build'
 
+# A helper's summary says which inputs it logs on every path that returns, and a caller that
+# hands it an error and returns that error is reported (summaryLogs). TestSummaryAgreesWithLean
+# holds that to MustLog.lean: the nil edge counts (nil_edge_counts), only on the nil side
+# (nil_side_unsound), a merge counts what every edge carries (merge_any_edge_unsound), every
+# return must have logged (may_unsound), and a call of the function itself counts for nothing
+# (recursive_miss).
+control "the summary ignores the nil edge" internal/summary.go \
+    's/if i, ok := summaryNilEdge\(p, b, pos\); ok \{/if i, ok := summaryNilEdge(p, b, pos); ok \&\& false {/' \
+    go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+control "the summary takes the side where the input is not nil for the nil edge" internal/summary.go \
+    's/nilSide := p\.Succs\[0\]\n\tif cmp\.Op == token\.NEQ \{\n\t\tnilSide = p\.Succs\[1\]/nilSide := p.Succs[1]\n\tif cmp.Op == token.NEQ {\n\t\tnilSide = p.Succs[0]/' \
+    go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+control "a merge carries what any edge carries" internal/walker.go \
+    's/maps\.DeleteFunc\(common, func\(in ssa\.Value, _ bool\) bool \{ return !x\.inputs\[in\] \}\)/maps.Copy(common, x.inputs)/' \
+    go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+control "a helper logs an input when one of its returns has" internal/summary.go \
+    's/logs := summaryFull\(n\)\n\treturns := false/logs := make([]bool, n)\n\treturns := false/; s/logs\[k\] = logs\[k\] && out\[b\.Index\]\[k\]/logs[k] = logs[k] || out[b.Index][k]/' \
+    go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+control "a call of the function itself reads a summary that logs every input" internal/summary.go \
+    's/s := &summary\{flows: make\(\[\]uint64, len\(ins\)\), logs: make\(\[\]bool, len\(ins\)\)/s := \&summary{flows: make([]uint64, len(ins)), logs: summaryFull(len(ins))/' \
+    go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+control "the generator writes no test against nil" internal/leanwalk/gen_test.go \
+    's/if g\.helper && g\.genPick\(35\) \{\n\t\tf\.body = append\(g\.genNilMotif\(\)/if false {\n\t\tf.body = append(g.genNilMotif()/; s/if g\.helper && g\.genPick\(30\) \{\n\t\ts\.guard = g\.genNilGuard/if false {\n\t\ts.guard = g.genNilGuard/' \
+    go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+control "the generator writes no helper that calls itself" internal/leanwalk/gen_test.go \
+    's/if g\.helper && g\.params == 1 && g\.genPick\(8\) \{/if false {/; s/case g\.helper && f\.params == 1 && g\.genPick\(25\):/case false:/' \
+    go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+control --lean "the Lean model's summary ignores the nil edge" proof/Main.lean \
+    's/\("must", toJson \(P\.mustLogs p\)\)/("must", toJson (P.mustLogsNoNil p))/' \
+    go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+control --lean "the Lean model's summary counts a call of the function itself" proof/Main.lean \
+    's/\("must", toJson \(P\.mustLogs p\)\)/("must", toJson (P.mustLogsOpt p))/' \
+    go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+# The proofs state each rule's reading of a world. A port that takes the wrong side for the
+# nil edge, or counts a call of the function itself, fails them before the test runs.
+control "the Lean port takes the side where the input is not nil for the nil edge" proof/ErrLogReturn/MustLog.lean \
+    's/x == p && t == \(if yesIsNil then y else n\)\n  \| _ => false\n\n\/-- The rejected rule/x == p \&\& t == (if yesIsNil then n else y)\n  | _ => false\n\n\/-- The rejected rule/' \
+    bash -c 'cd proof && lake build'
+control "the Lean port counts a call of the function itself" proof/ErrLogReturn/MustLog.lean \
+    's/\| \.callSelf a => self && carries a/| .callSelf a => carries a/' \
+    bash -c 'cd proof && lake build'
+
 echo
 if [ "$ran" -eq 0 ]; then
     echo "no control ran in shard $shard" >&2

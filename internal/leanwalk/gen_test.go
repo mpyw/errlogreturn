@@ -27,6 +27,11 @@ import (
 // its body may test the counter against a constant. That is what the analyzer's
 // loop-exit rule reads. The bound is always a constant: the model does not read a
 // bound that is handed in (`Loop.lean`).
+//
+// A helper, which the summary test calls, is a function with no loop whose parameters are
+// errors. Its ifs may test a variable against nil, and it may call itself with one of its
+// variables: those are what the summary reads (`MustLog.lean`, `summaryNilEdge` and the
+// recursion).
 
 // genKind says which statement a genStmt is.
 type genKind int
@@ -57,6 +62,8 @@ const (
 	genLoop
 	// genCont is `continue`, which goes back to the top of the innermost loop.
 	genCont
+	// genSelf is a call of the function itself, `f3(src)`, in a helper of one parameter.
+	genSelf
 )
 
 // genCount is the header of a counted loop: a counter i<id> that starts at the
@@ -75,6 +82,10 @@ type genGuard struct {
 	op   string
 	k    int
 	hard bool
+	// nilName, when it is set, makes the guard a test of that variable against nil:
+	// `p0 == nil`, or `p0 != nil` when ne is set.
+	nilName string
+	ne      bool
 }
 
 // genStmt is one statement. dst and src index the variables of the function:
@@ -95,9 +106,12 @@ type genStmt struct {
 // error. Each local is set from locals[i]: a parameter's index, or -1 for a
 // call.
 type genFunc struct {
+	//declscope:shared // summary_lean_test.go checks the extractor reads each parameter
 	params int
 	locals []int
 	body   []genStmt
+	// name is what the function is called, which a genSelf calls.
+	name string
 	// ints is how many int parameters the function takes: s0, s1 and so on, the
 	// number each counted loop starts from. A loop has a parameter of its own,
 	// so that the comparisons of one loop never decide those of another: the model
@@ -128,6 +142,10 @@ type genGen struct {
 	// counters are the counters in scope, and next is the id of the next one.
 	counters []int
 	next     int
+	// helper is set for the functions of the summary test: no loop, a test against nil, and a
+	// call of itself. params is the number of error parameters of the function being generated.
+	helper bool
+	params int
 	// switches is how many switches the statement being generated sits in, and
 	// loops how many loops.
 	switches, loops int
@@ -170,6 +188,10 @@ func (g *genGen) genFunc() genFunc {
 // genFuncOnce generates one function of any size.
 func (g *genGen) genFuncOnce() genFunc {
 	f := genFunc{params: g.r.IntN(3)}
+	if g.helper {
+		f.params = max(1, f.params)
+	}
+	g.params = f.params
 	g.counters, g.next = nil, 0
 	nlocals := 1 + g.r.IntN(3)
 	for range nlocals {
@@ -193,13 +215,18 @@ func (g *genGen) genFuncOnce() genFunc {
 		g.top, g.arm, g.depth = 9, 3, 3
 	}
 	f.body = g.genList(0, g.r.IntN(g.top))
+	if g.helper && g.genPick(35) {
+		f.body = append(g.genNilMotif(), f.body...)
+	}
 	if genEndsList(f.body) {
 		return f
 	}
 	switch {
-	case g.genPick(20):
+	case g.helper && f.params == 1 && g.genPick(25):
+		f.body = append(f.body, g.genSelfMotif()...)
+	case !g.helper && g.genPick(20):
 		f.body = append(f.body, g.genRetryMotif()...)
-	case g.genPick(22):
+	case !g.helper && g.genPick(22):
 		f.body = append(f.body, g.genLoopMotif()...)
 	case g.vars > 1 && g.genPick(18):
 		f.body = append(f.body, g.genIdentity()...)
@@ -276,6 +303,56 @@ func (g *genGen) genLoopMotif() []genStmt {
 	}
 	return []genStmt{{kind: genLoop, bottom: g.genPick(35), count: g.genMaybeCount(), arms: [][]genStmt{body}},
 		{kind: genRetVar, src: w}}
+}
+
+// genParam picks a parameter of the function being generated.
+func (g *genGen) genParam() int { return g.r.IntN(g.params) }
+
+// genNilGuard is a test of variable v against nil.
+func (g *genGen) genNilGuard(v int, ne bool) *genGuard {
+	name := fmt.Sprintf("p%d", v)
+	if v >= g.params {
+		name = fmt.Sprintf("v%d", v-g.params)
+	}
+	return &genGuard{nilName: name, ne: ne}
+}
+
+// genNilMotif is the IfNonNil shape of the former must_log spec, on a parameter: the helper
+// returns early on a nil error and logs the others, or logs the error only when it is not
+// nil. The test is written either way round, so that the nil side is the first branch or the
+// second.
+//
+//	if p0 == nil { return nil }
+//	sink(p0)
+//
+//	if p0 != nil { sink(p0) }
+func (g *genGen) genNilMotif() []genStmt {
+	v := g.genParam()
+	ne := g.genPick(50)
+	if g.genPick(50) {
+		out := []genStmt{{kind: genIf, guard: g.genNilGuard(v, ne), arms: [][]genStmt{{{kind: genRetNil}}, nil}}}
+		if g.genPick(75) {
+			out = append(out, genStmt{kind: genLog, src: v})
+		}
+		return out
+	}
+	return []genStmt{{kind: genIf, guard: g.genNilGuard(v, !ne), arms: [][]genStmt{{{kind: genLog, src: v}}, nil}}}
+}
+
+// genSelfMotif is the Recursive shape of the former must_log spec: the helper logs on its base
+// case, and calls itself on the other path.
+//
+//	if c() { sink(p0); return nil }
+//	f3(p0)
+//	return nil
+func (g *genGen) genSelfMotif() []genStmt {
+	v := g.genVarIdx()
+	base := []genStmt{{kind: genLog, src: v}, {kind: genRetNil}}
+	return []genStmt{
+		{kind: genIf, arms: [][]genStmt{base, nil}},
+		{kind: genSelf, src: v},
+		{kind: genRetNil},
+	}
 }
 
 // genRetryMotif is the retry loop of the former loop_exit spec: the loop makes an error,
@@ -428,6 +505,9 @@ func (g *genGen) genList(depth, n int) []genStmt {
 
 // genStmt generates one statement. A branch nests to g.depth.
 func (g *genGen) genStmt(depth int) genStmt {
+	if g.helper && g.params == 1 && g.genPick(8) {
+		return genStmt{kind: genSelf, src: g.genVarIdx()}
+	}
 	for {
 		switch n := g.r.IntN(100); {
 		case n < 16:
@@ -449,7 +529,7 @@ func (g *genGen) genStmt(depth int) genStmt {
 				return g.genSwitch(depth)
 			}
 		case n < 85:
-			if depth < g.depth && g.loops < 2 {
+			if depth < g.depth && g.loops < 2 && !g.helper {
 				return g.genLoop(depth)
 			}
 		case n < 89:
@@ -506,6 +586,9 @@ func (g *genGen) genIf(depth int) genStmt {
 	s := genStmt{kind: genIf, arms: [][]genStmt{g.genArm(depth, target), nil}}
 	if len(g.counters) > 0 && g.genPick(30) {
 		s.guard = g.genGuardOn(g.counters[g.r.IntN(len(g.counters))])
+	}
+	if g.helper && g.genPick(30) {
+		s.guard = g.genNilGuard(g.genVarIdx(), g.genPick(50))
 	}
 	if g.genPick(55) {
 		s.arms[1] = g.genArm(depth, target)
@@ -652,6 +735,7 @@ func (w *genWriter) genLine(depth int, format string, args ...any) int {
 
 // genRender writes f as the function name.
 func (w *genWriter) genRender(name string, f genFunc) {
+	f.name = name
 	var params []string
 	for i := range f.params {
 		params = append(params, f.genVar(i)+" error")
@@ -684,6 +768,8 @@ func (w *genWriter) genStmts(f genFunc, depth int, l []genStmt) {
 			w.genLine(depth, "%s = %s", f.genVar(s.dst), f.genVar(s.src))
 		case genLog:
 			w.genLine(depth, "sink(%s)", f.genVar(s.src))
+		case genSelf:
+			w.genLine(depth, "%s(%s)", f.name, f.genVar(s.src))
 		case genRetVar:
 			w.genLine(depth, "return %s", f.genVar(s.src))
 		case genRetNil:
@@ -753,6 +839,11 @@ func (g *genGuard) genText() string {
 	switch {
 	case g == nil:
 		return "c()"
+	case g.nilName != "":
+		if g.ne {
+			return g.nilName + " != nil"
+		}
+		return g.nilName + " == nil"
 	case g.hard:
 		return fmt.Sprintf("i%d%%2 == 0", g.id)
 	}
@@ -812,4 +903,65 @@ func genPackage(r *rand.Rand, n int) genSource {
 	}
 	src.text = strings.Join(w.lines, "\n") + "\n"
 	return src
+}
+
+// genCaller is a function that hands each error parameter of a helper a fresh error, calls the
+// helper, and returns the error of parameter input. The analyzer reports the call exactly when
+// the helper's summary says it logs that parameter, so the report is what the summary test reads.
+//
+//declscope:shared // summary_lean_test.go reads the call of each
+type genCaller struct {
+	helper, input int
+	// line is the line of the call to the helper.
+	line int
+}
+
+// genSummarySource is a package of helpers, f0, f1 and so on, and a caller of each input of each.
+//
+//declscope:shared // summary_lean_test.go runs the analyzer on it
+type genSummarySource struct {
+	text        string
+	funcs       []genFunc
+	first, last []int
+	callers     []genCaller
+}
+
+// genSummaryPackage generates a package of n helpers.
+//
+//declscope:shared // summary_lean_test.go generates each package with it
+func genSummaryPackage(r *rand.Rand, n int) genSummarySource {
+	g := &genGen{r: r, helper: true}
+	w := &genWriter{lines: strings.Split(strings.TrimRight(genHeader, "\n"), "\n")}
+	var src genSummarySource
+	for i := range n {
+		f := g.genFunc()
+		w.genLine(0, "")
+		src.first = append(src.first, len(w.lines)+1)
+		w.genRender(fmt.Sprintf("f%d", i), f)
+		src.last = append(src.last, len(w.lines))
+		src.funcs = append(src.funcs, f)
+	}
+	for i, f := range src.funcs {
+		for j := range f.params {
+			w.genLine(0, "")
+			line := w.genCaller(fmt.Sprintf("call%d_%d", i, j), fmt.Sprintf("f%d", i), f, j)
+			src.callers = append(src.callers, genCaller{helper: i, input: j, line: line})
+		}
+	}
+	src.text = strings.Join(w.lines, "\n") + "\n"
+	return src
+}
+
+// genCaller writes the caller of helper for its parameter input, and returns the line of the call.
+func (w *genWriter) genCaller(name, helper string, f genFunc, input int) int {
+	w.genLine(0, "func %s() error {", name)
+	var args []string
+	for i := range f.params {
+		w.genLine(1, "a%d := mk()", i)
+		args = append(args, fmt.Sprintf("a%d", i))
+	}
+	line := w.genLine(1, "%s(%s)", helper, strings.Join(args, ", "))
+	w.genLine(1, "return a%d", input)
+	w.genLine(0, "}")
+	return line
 }

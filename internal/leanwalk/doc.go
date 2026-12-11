@@ -10,6 +10,12 @@
 // ELR_LEAN_SEED and ELR_LEAN_PROGRAMS pick the programs and how many there
 // are.
 //
+// A second test, TestSummaryAgreesWithLean, does the same for the summary of what a helper
+// logs (internal/summary.go, proof/ErrLogReturn/MustLog.lean). Each generated helper has a
+// caller for each of its error parameters, which the analyzer reports exactly when the
+// helper's summary says the parameter is logged, and the model must say the same.
+// ELR_LEAN_SUMMARIES says how many helpers there are.
+//
 // The functions have loops. Most run on a condition that nothing decides; some run a
 // counter from a parameter to a constant, and an if in them may test the counter,
 // which is what the loop-exit rule reads (proof/ErrLogReturn/Loop.lean). The comparison
