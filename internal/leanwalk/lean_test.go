@@ -39,6 +39,8 @@ type leanAnswer struct {
 	Genuine    [][2]int     `json:"genuine"`
 	Expand     [][2]int     `json:"expand"`
 	Naive      [][2]int     `json:"naive"`
+	NoExits    [][2]int     `json:"noExits"`
+	Dropped    [][2]int     `json:"dropped"`
 	// WithinBudget says no walk of the program is past the analyzer's step
 	// budget. The model does not walk a program that is.
 	WithinBudget bool `json:"withinBudget"`
@@ -347,7 +349,7 @@ func leanDescribe(p *leanProgram) string {
 	fmt.Fprintf(&b, "model reports (log line: return line): %v\n", want)
 	reports, _ := json.Marshal(p.answer.Reports)
 	fmt.Fprintf(&b, "model reports: %s\n", reports)
-	fmt.Fprintf(&b, "model genuine: %v, expand: %v, naive: %v\n", p.answer.Genuine, p.answer.Expand, p.answer.Naive)
+	fmt.Fprintf(&b, "model genuine: %v, expand: %v, naive: %v, no exits: %v, dropped: %v\n", p.answer.Genuine, p.answer.Expand, p.answer.Naive, p.answer.NoExits, p.answer.Dropped)
 	fmt.Fprintf(&b, "log lines: %v, return lines: %v\n", p.ex.logLine, p.ex.retLine)
 	return b.String()
 }

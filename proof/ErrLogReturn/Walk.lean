@@ -1,4 +1,4 @@
-import ErrLogReturn.Model
+import ErrLogReturn.Loop
 
 /-!
 # The path walk
@@ -13,6 +13,8 @@ for itself (`walker.visit`, the `default: w.mark(v)` arm of `*ssa.Phi`). A retur
 reported when the error it returns, traced back through the resolved φ-nodes, is the
 value the log call logged.
 
+The walk does not take a loop's exit that cannot follow the log (`Prog.exits`).
+
 The walk enters a block once. It does not take an edge into a block it has entered, nor
 into the block of the log call (`checkWalk.block`: "A path enters a block once. Round a
 loop, the fresh-value rule has already judged it."). What it enters again around a loop is
@@ -21,7 +23,8 @@ error and does not match (`checkShares`, the `fresh` argument).
 
 Each name below says which Go code it follows. The model has no condition the walk
 decides, and no wrapper call, so `checkWalk.seen` and `walkerFromCall` have nothing to do
-here.
+here. The walk follows both edges of a branch even where a counter decides one, except the
+loop exits that `Prog.exits` drops.
 -/
 
 namespace ErrLogReturn
@@ -49,14 +52,23 @@ def trace (res : ValId → Option ValId) : Nat → ValId → Option (List ValId)
     | some e => (trace res n e).map (x :: ·)
     | none => some [x]
 
-/-- The walks from block `b`: every path along edges that enters no block twice and
-does not enter `b` again, as the blocks entered after `b`, the latest first. `cur`
-starts at `b`. -/
-def Prog.walks (P : Prog) (b : BlockId) : Nat → List BlockId → List (List BlockId)
+/-- The edges out of `cur` that the walk takes, leaving out those of `ex`. -/
+def Prog.walkSuccs (P : Prog) (ex : List (BlockId × BlockId)) (cur : BlockId) : List BlockId :=
+  (P.succs cur).filter fun s => !ex.contains (cur, s)
+
+/-- The walks from block `b`: every path along edges, except the exits `ex`, that enters no
+block twice and does not enter `b` again, as the blocks entered after `b`, the latest first.
+`cur` starts at `b`. -/
+def Prog.walksIn (P : Prog) (ex : List (BlockId × BlockId)) (b : BlockId) :
+    Nat → List BlockId → List (List BlockId)
   | 0, steps => [steps]
   | n + 1, steps =>
-    steps :: (P.succs (steps.headD b)).flatMap fun s =>
-      if s == b || steps.contains s then [] else P.walks b n (s :: steps)
+    steps :: (P.walkSuccs ex (steps.headD b)).flatMap fun s =>
+      if s == b || steps.contains s then [] else P.walksIn ex b n (s :: steps)
+
+/-- The walks of the analyzer: those that do not take the exits `Prog.exits` drops. -/
+def Prog.walks (P : Prog) (b : BlockId) : Nat → List BlockId → List (List BlockId) :=
+  P.walksIn (P.exits b) b
 
 /-- One report: a log call, and a path from it to a return that hands back what it
 logged. `steps` are the blocks the walk entered after the log's block, the latest
@@ -103,9 +115,10 @@ def Prog.reportIn (P : Prog) (fresh : Bool) (ws : List (List BlockId)) (b i : Na
       { site := (b, i), logged := v, ret := (steps ++ [b]).headD b, steps, chain := ch }
 
 /-- The report of the log call at index `i` of block `b`, which logs `v`: the first
-walk that reaches a return handing `v` back. -/
-def Prog.reportWith (P : Prog) (fresh : Bool) (b i : Nat) (v : ValId) : Option Report :=
-  P.reportIn fresh (P.walks b P.n []) b i v
+walk that reaches a return handing `v` back. With `exits` unset, the walk takes every exit
+of a loop, which is the rule `loop_exit_naive` rejected. -/
+def Prog.reportWith (P : Prog) (fresh exits : Bool) (b i : Nat) (v : ValId) : Option Report :=
+  P.reportIn fresh (P.walksIn (if exits then P.exits b else []) b P.n []) b i v
 
 /-- The log calls of a body, with their index, from index `k`. -/
 def logsFrom : Nat → List Instr → List (Nat × ValId)
@@ -121,11 +134,11 @@ def Prog.sites (P : Prog) : List (BlockId × Nat × ValId) :=
     | some blk => (logsFrom 0 blk.body).map fun (i, a) => (b, i, a)
 
 /-- What the analyzer reports: the log calls that have a report. -/
-def Prog.reportsWith (P : Prog) (fresh : Bool) : List Report :=
-  P.sites.filterMap fun (b, i, v) => P.reportWith fresh b i v
+def Prog.reportsWith (P : Prog) (fresh exits : Bool) : List Report :=
+  P.sites.filterMap fun (b, i, v) => P.reportWith fresh exits b i v
 
-def Prog.report (P : Prog) := P.reportWith true
-def Prog.reports (P : Prog) := P.reportsWith true
+def Prog.report (P : Prog) := P.reportWith true true
+def Prog.reports (P : Prog) := P.reportsWith true true
 
 /-! ## The step budget
 
@@ -140,24 +153,25 @@ def checkMaxSteps : Nat := 4096
 
 /-- What the analyzer reports of a log call when its walk may enter `budget` blocks. -/
 def Prog.reportWithin (P : Prog) (budget : Nat) (b i : Nat) (v : ValId) : Option Report :=
-  P.reportIn true ((P.walks b P.n []).take budget) b i v
+  P.reportIn true ((P.walksIn (P.exits b) b P.n []).take budget) b i v
 
 def Prog.reportsWithin (P : Prog) (budget : Nat) : List Report :=
   P.sites.filterMap fun (b, i, v) => P.reportWithin budget b i v
 
 /-- The blocks the walk of the log call in block `b` enters: one for each path prefix. -/
-def Prog.cost (P : Prog) (b : BlockId) : Nat := (P.walks b P.n []).length
+def Prog.cost (P : Prog) (b : BlockId) : Nat := (P.walksIn (P.exits b) b P.n []).length
 
 /-- The blocks the walk of a log call in `b` enters, counted without listing the walks:
 `acc` is the count so far. Counting stops once it is past `cap`, and then the answer is
 only known to be past it (`countWalks_eq`). -/
-def Prog.countWalks (P : Prog) (b : BlockId) (cap : Nat) : Nat → List BlockId → Nat → Nat
+def Prog.countWalks (P : Prog) (ex : List (BlockId × BlockId)) (b : BlockId) (cap : Nat) :
+    Nat → List BlockId → Nat → Nat
   | 0, _, acc => acc + 1
   | n + 1, steps, acc =>
     if cap < acc then acc
-    else (P.succs (steps.headD b)).foldl
+    else (P.walkSuccs ex (steps.headD b)).foldl
       (fun a s => if s == b || steps.contains s then a
-        else P.countWalks b cap n (s :: steps) a) (acc + 1)
+        else P.countWalks ex b cap n (s :: steps) a) (acc + 1)
 
 /-- No log call's walk is given up. -/
 def Prog.withinBudget (P : Prog) (budget : Nat) : Bool :=
@@ -165,7 +179,13 @@ def Prog.withinBudget (P : Prog) (budget : Nat) : Bool :=
 
 /-- `withinBudget`, decided without listing a walk past the budget. -/
 def Prog.withinBudgetB (P : Prog) (budget : Nat) : Bool :=
-  P.sites.all fun (b, _, _) => P.countWalks b budget P.n [] 0 ≤ budget
+  P.sites.all fun (b, _, _) => P.countWalks (P.exits b) b budget P.n [] 0 ≤ budget
+
+/-- The same for the walks that take every exit, which the rule that `loop_exit_naive`
+rejected walks. They are at least as many, so a program whose walks the analyzer takes can
+have more of them than a model run is willing to list. -/
+def Prog.withinBudgetAll (P : Prog) (budget : Nat) : Bool :=
+  P.sites.all fun (b, _, _) => P.countWalks [] b budget P.n [] 0 ≤ budget
 
 /-! ## What the analyzer replaced
 

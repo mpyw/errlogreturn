@@ -123,7 +123,7 @@ control "the generator writes no loop" internal/leanwalk/gen_test.go \
 # test sees a bug in it: the floors count what it prints, and the test
 # holds each return and each log call to the analyzer's.
 control --lean "the Lean model reports with the rejected rule that compares SSA values alone" proof/Main.lean \
-    's/\("reports", toJson \(P\.reports\.map/("reports", toJson ((P.reportsWith false).map/' \
+    's/\("reports", toJson \(P\.reports\.map/("reports", toJson ((P.reportsWith false true).map/' \
     go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
 control --lean "the Lean model's rejected rule reports nothing" proof/Main.lean \
     's/\("expand", toJson \(P\.expandReports\.map siteJson\)\)/("expand", toJson ([] : List Json))/' \
@@ -137,6 +137,36 @@ control --lean "the Lean model numbers the log calls of a block from 1" proof/Ma
 control --lean "the Lean model counts no edge of a merge" proof/Main.lean \
     's/\(\(P\.phiAny x\)\.map \(·\.edges\.length\)\)\.getD 0/(0 : Nat)/' \
     go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+
+# A loop ends by a test of its counter, and the walk from a log does not take an
+# exit that cannot follow it (loop.Exits): Retry.loop_exit, and the rejected rule
+# of Retry.loop_exit_naive.
+control "the walk takes every exit of a counted loop" internal/check.go \
+    's/exits:  loop\.Exits\(b\),/exits:  nil,/' \
+    go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+control "an exit is kept whatever the guard says on the last attempt" internal/loop/loop.go \
+    's/ \|\| !logsAt\(h, b, phi, lc, body\) \{/ {/' \
+    go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+control "the exits of a loop with one test and no guard are dropped" internal/loop/loop.go \
+    's/if len\(lc\.tests\) == 1 && !readsCounter\(h, b, lc\.isTest, reads\) \{/if false {/' \
+    go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+control "a test after the log is read at the value before it" internal/loop/loop.go \
+    's/\tif after \{\n\t\tlast \+= step\n\t\}/\tif false {\n\t\tlast += step\n\t}/' \
+    go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+control "the generator writes no counted loop" internal/leanwalk/gen_test.go \
+    's/case g\.genPick\(20\):\n\t\tf\.body = append\(f\.body, g\.genRetryMotif\(\)\.\.\.\)/case false:\n\t\tf.body = append(f.body, g.genRetryMotif()...)/; s/if g\.genPick\(45\) \{\n\t\ts\.count = /if false {\n\t\ts.count = /; s/if g\.genPick\(35\) \{\n\t\treturn g\.genCountHeader\(\)/if false {\n\t\treturn g.genCountHeader()/' \
+    go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+control --lean "the Lean model reports with the rejected rule that takes every exit of a loop" proof/Main.lean \
+    's/\("reports", toJson \(P\.reports\.map/("reports", toJson ((P.reportsWith true false).map/' \
+    go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+# The proofs state the rule's reading of a retry loop. A port that reads the last value of
+# the counter wrong fails them, before the differential test runs.
+control "the Lean port keeps an exit whatever the guard says on the last attempt" proof/ErrLogReturn/Loop.lean \
+    's/if !lc\.known \|\| t\.value != lc\.last \|\| !P\.logsAt h b c lc\.last isTest bd/if !lc.known || t.value != lc.last/' \
+    bash -c 'cd proof && lake build'
+control "the Lean port reads the guard at the value before the last" proof/ErrLogReturn/Loop.lean \
+    's/\| \.cmp _ op k => op\.holds last k == yes/| .cmp _ op k => op.holds (last - 1) k == yes/' \
+    bash -c 'cd proof && lake build'
 
 echo
 if [ "$ran" -eq 0 ]; then

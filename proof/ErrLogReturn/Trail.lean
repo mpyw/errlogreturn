@@ -77,19 +77,20 @@ theorem Trail.lt_n (hn : 0 < P.n) (hf : ∀ p t, t ∈ P.succs p → p < t ∧ t
 
 /-- A walk is a path: from a run that has entered `b`, each step of a walk follows an
 edge, so the blocks it enters extend the run. -/
-theorem walks_trail {σ : List BlockId} {b : BlockId} (hσ : σ.head? = some b) :
+theorem walks_trail {σ : List BlockId} {b : BlockId} (ex : List (BlockId × BlockId))
+    (hσ : σ.head? = some b) :
     ∀ (n : Nat) (steps : List BlockId), Trail P (steps ++ σ) →
-      ∀ steps' ∈ P.walks b n steps, Trail P (steps' ++ σ) := by
+      ∀ steps' ∈ P.walksIn ex b n steps, Trail P (steps' ++ σ) := by
   intro n
   induction n with
   | zero =>
     intro steps h steps' hm
-    simp [Prog.walks] at hm
+    simp [Prog.walksIn] at hm
     subst hm; exact h
   | succ n ih =>
     intro steps h steps' hm
-    simp only [Prog.walks, List.mem_cons, List.mem_flatMap] at hm
-    rcases hm with rfl | ⟨s, hs, hm⟩
+    simp only [Prog.walksIn, List.mem_cons, List.mem_flatMap, Prog.walkSuccs, List.mem_filter] at hm
+    rcases hm with rfl | ⟨s, ⟨hs, _⟩, hm⟩
     · exact h
     · by_cases hc : (s == b || steps.contains s) = true
       · simp only [hc, ↓reduceIte, List.not_mem_nil] at hm
