@@ -125,6 +125,7 @@ def logsFrom : Nat → List Instr → List (Nat × ValId)
   | _, [] => []
   | k, .log a :: rest => (k, a) :: logsFrom (k + 1) rest
   | k, .call _ :: rest => logsFrom (k + 1) rest
+  | k, .callSelf _ :: rest => logsFrom (k + 1) rest
 
 /-- Every log call: its block, its index, and the value it logs. -/
 def Prog.sites (P : Prog) : List (BlockId × Nat × ValId) :=

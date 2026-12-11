@@ -20,14 +20,15 @@ reports an error that no run logs and returns.
 
 namespace ErrLogReturn
 
-/-- A log call reads a value a call or a φ-node of an earlier point made: no log
-precedes the call that defines its argument in the same block. -/
+/-- A log call, or a call of the function itself, reads a value a call or a φ-node of an
+earlier point made: none precedes the call that defines its argument in the same block. -/
 def Block.orderOk (b : Block) : Bool :=
   go b.body
 where
   go : List Instr → Bool
     | [] => true
     | .log a :: rest => !(rest.filterMap Instr.callDst).contains a && go rest
+    | .callSelf a :: rest => !(rest.filterMap Instr.callDst).contains a && go rest
     | .call _ :: rest => go rest
 
 /-- The block that defines `x`. -/
@@ -53,6 +54,7 @@ def Prog.checkUses (P : Prog) : Bool :=
       blk.phis.all (fun φ => φ.edges.all fun e => P.definedAt e.2 e.1)
       && blk.body.all (fun i => match i with
           | .log a => P.definedAt a t
+          | .callSelf a => P.definedAt a t
           | .call _ => true)
       && (match blk.term with
           | .ret (some w) => P.definedAt w t
@@ -160,6 +162,8 @@ structure WF (P : Prog) : Prop where
   operandDom : ∀ t blk φ p e, P.block? t = some blk → φ ∈ blk.phis → (p, e) ∈ φ.edges →
     ∃ q blk', P.block? q = some blk' ∧ e ∈ blk'.defs ∧ P.Dom q p
   logDom : ∀ t blk a, P.block? t = some blk → Instr.log a ∈ blk.body →
+    ∃ q blk', P.block? q = some blk' ∧ a ∈ blk'.defs ∧ P.Dom q t
+  callSelfDom : ∀ t blk a, P.block? t = some blk → Instr.callSelf a ∈ blk.body →
     ∃ q blk', P.block? q = some blk' ∧ a ∈ blk'.defs ∧ P.Dom q t
   retDom : ∀ t blk a, P.block? t = some blk → blk.term = .ret (some a) →
     ∃ q blk', P.block? q = some blk' ∧ a ∈ blk'.defs ∧ P.Dom q t

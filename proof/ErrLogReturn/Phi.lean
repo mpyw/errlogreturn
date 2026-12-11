@@ -44,6 +44,33 @@ theorem identity_misses :
   · exact Trail.step (Trail.step Trail.entry (by decide)) (by decide)
   · refine ⟨List.suffix_refl _, 1, (1, 0), by decide, by decide, by decide⟩
 
+/-- The log call after the merge, on the shared error:
+
+    s := call()
+    if cond { f := call() }
+    m := φ(f, s)         block 3, a merge of a new error and the one before it
+    log(s)               in the block of the merge
+    return m -/
+def afterWorld : Prog where
+  blocks := [
+    { phis := [], body := [.call 1], term := .branch 1 2 },
+    { phis := [], body := [.call 2], term := .jump 3 },
+    { phis := [], body := [], term := .jump 3 },
+    { phis := [⟨3, [(1, 2), (2, 1)]⟩], body := [.log 1], term := .ret (some 3) } ]
+
+theorem afterWorld_wf : afterWorld.wfB = true := by decide
+
+/-- The second miss. The log call is in the block of the merge, so the walk from it never
+enters the merge, and `m` stands for itself, which `s` is not. When the merge took the edge of
+`s`, the log call logged `s` and the return hands `m`, which is `s`, back:
+`MissedWhenSharedLoggedAfterMerge` of the former `phi_identity` spec. -/
+theorem identity_misses_after :
+    afterWorld.wfB = true ∧ afterWorld.reports = [] ∧
+    ∃ σ, Trail afterWorld σ ∧ σ.head? = some 3 ∧ afterWorld.Same σ σ 1 := by
+  refine ⟨afterWorld_wf, by decide, [3, 2, 0], ?_, rfl, ?_⟩
+  · exact Trail.step (Trail.step Trail.entry (by decide)) (by decide)
+  · refine ⟨List.suffix_refl _, 3, (1, 0), by decide, by decide, by decide⟩
+
 /-- **The rejected rule is wrong.** Expanding a φ-node that no walk entered to all of its
 edges reports this log call, and the run that took the edge of the new error logs that
 error and returns `s`. usememos/memos `store/attachment.go` was reported for this shape.
