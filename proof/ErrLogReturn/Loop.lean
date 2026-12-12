@@ -137,6 +137,7 @@ def Prog.exitOf (P : Prog) (bd : List BlockId) (p : BlockId) : Option (Cond × B
       else
         match cnd with
         | .opaque => none
+        | .nilTest _ _ => none
         | _ => some (cnd, if bd.contains y then n else y, bd.contains y)
     | _ => none
 

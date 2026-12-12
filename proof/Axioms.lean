@@ -2,6 +2,7 @@ import ErrLogReturn
 
 -- verify.sh reads what these print: each theorem may rest only on Lean's
 -- standard axioms, so none of them is proved with sorry.
+#print axioms ErrLogReturn.afterWorld_wf
 #print axioms ErrLogReturn.allPaths_logged
 #print axioms ErrLogReturn.block_lt
 #print axioms ErrLogReturn.block_of_lt
@@ -31,9 +32,11 @@ import ErrLogReturn
 #print axioms ErrLogReturn.ge8
 #print axioms ErrLogReturn.head_cons
 #print axioms ErrLogReturn.identity_misses
+#print axioms ErrLogReturn.identity_misses_after
 #print axioms ErrLogReturn.identity_silent
 #print axioms ErrLogReturn.iterR_reach
 #print axioms ErrLogReturn.iterR_sub
+#print axioms ErrLogReturn.logsBy_paths
 #print axioms ErrLogReturn.logsFrom_mem
 #print axioms ErrLogReturn.loop_exit
 #print axioms ErrLogReturn.loop_exit_naive
@@ -51,8 +54,13 @@ import ErrLogReturn
 #print axioms ErrLogReturn.mergeWorld_wf
 #print axioms ErrLogReturn.mustLogs_nonvacuous
 #print axioms ErrLogReturn.mustLogs_sound
+#print axioms ErrLogReturn.mustLogsOpt_sound
 #print axioms ErrLogReturn.naive_unsound
 #print axioms ErrLogReturn.nestedWorld_wf
+#print axioms ErrLogReturn.nil_edge_counts
+#print axioms ErrLogReturn.nil_side_unsound
+#print axioms ErrLogReturn.nilWorld_unlogged
+#print axioms ErrLogReturn.nilWorld_wf
 #print axioms ErrLogReturn.operand_fresh
 #print axioms ErrLogReturn.Phi.edge_mem
 #print axioms ErrLogReturn.phiAny_phiOf
@@ -72,6 +80,7 @@ import ErrLogReturn
 #print axioms ErrLogReturn.Reach.trail
 #print axioms ErrLogReturn.Reach.trans
 #print axioms ErrLogReturn.reachSet_reach
+#print axioms ErrLogReturn.recursive_miss
 #print axioms ErrLogReturn.reportIn_take
 #print axioms ErrLogReturn.reports_genuine
 #print axioms ErrLogReturn.reportsWithin_eq
@@ -99,6 +108,10 @@ import ErrLogReturn
 #print axioms ErrLogReturn.returns_spec
 #print axioms ErrLogReturn.Run.inv
 #print axioms ErrLogReturn.Run.trail
+#print axioms ErrLogReturn.selfWorld_unlogged
+#print axioms ErrLogReturn.selfWorld_wf
+#print axioms ErrLogReturn.sideWorld_unlogged
+#print axioms ErrLogReturn.sideWorld_wf
 #print axioms ErrLogReturn.sites_mem
 #print axioms ErrLogReturn.someWorld_unlogged
 #print axioms ErrLogReturn.someWorld_wf
@@ -139,6 +152,7 @@ import ErrLogReturn
 #print axioms ErrLogReturn.walks_trail
 #print axioms ErrLogReturn.walksIn_mono
 #print axioms ErrLogReturn.WF.trail_block
+#print axioms ErrLogReturn.WF.val_callSelf
 #print axioms ErrLogReturn.WF.val_log
 #print axioms ErrLogReturn.WF.val_ne_none
 #print axioms ErrLogReturn.WF.val_ret

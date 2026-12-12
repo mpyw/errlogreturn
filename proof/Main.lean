@@ -6,6 +6,9 @@ The model as a program, for the differential tests in the Go packages. Each line
 stdin is a JSON object naming a function and its arguments. Each line on stdout is that
 function's result, as JSON.
 
+`summary` takes a `prog` and the names of its `inputs`, and answers, for each, what the helper summary
+says of it (`mustLogs`) and what each rejected rule would say.
+
 `walk` takes a `prog` and answers what the analyzer should report on it, which log calls
 have a run that logs and returns one value, which the rejected φ-expanding rule would
 report, which the rejected rule that matches SSA values alone (`naive`) would, and which the
@@ -30,10 +33,11 @@ def parsePhi (j : Json) : Except String Phi := do
   return { dst := ← j.getObjValAs? Nat "dst", edges }
 
 def parseInstr (j : Json) : Except String Instr :=
-  match j.getObjVal? "call", j.getObjVal? "log" with
-  | .ok c, _ => do return .call (← Lean.fromJson? c)
-  | _, .ok l => do return .log (← Lean.fromJson? l)
-  | _, _ => throw "an instruction is {call: v} or {log: v}"
+  match j.getObjVal? "call", j.getObjVal? "log", j.getObjVal? "callSelf" with
+  | .ok c, _, _ => do return .call (← Lean.fromJson? c)
+  | _, .ok l, _ => do return .log (← Lean.fromJson? l)
+  | _, _, .ok r => do return .callSelf (← Lean.fromJson? r)
+  | _, _, _ => throw "an instruction is {call: v}, {log: v} or {callSelf: v}"
 
 def parseTerm (j : Json) : Except String Term := do
   match j.getObjVal? "jump", j.getObjVal? "branch", j.getObjVal? "ret" with
@@ -56,16 +60,16 @@ def parseOp (s : String) : Except String CmpOp :=
   | "ge" => pure .ge
   | _ => throw s!"unknown comparison {s}"
 
-/-- A condition is absent (opaque), `{hard: x}`, or `{cmp: [x, op, k]}`. -/
+/-- A condition is absent (opaque), `{hard: x}`, `{cmp: [x, op, k]}`, or `{nil: [x, yesIsNil]}`. -/
 def parseCond (j : Json) : Except String Cond :=
   match j.getObjVal? "cond" with
   | .error _ => pure .opaque
   | .ok c =>
     if c.isNull then pure .opaque
     else
-      match c.getObjVal? "hard", c.getObjVal? "cmp" with
-      | .ok x, _ => do return .hard (← Lean.fromJson? x)
-      | _, .ok a => do
+      match c.getObjVal? "hard", c.getObjVal? "cmp", c.getObjVal? "nil" with
+      | .ok x, _, _ => do return .hard (← Lean.fromJson? x)
+      | _, .ok a, _ => do
         match ← (Lean.fromJson? a : Except String (List Json)) with
         | [x, op, k] =>
           let x ← Lean.fromJson? x
@@ -73,7 +77,11 @@ def parseCond (j : Json) : Except String Cond :=
           let k ← Lean.fromJson? k
           return Cond.cmp x op k
         | _ => throw "a cmp is [counter, op, constant]"
-      | _, _ => throw "a condition is {hard: x} or {cmp: [x, op, k]}"
+      | _, _, .ok a => do
+        match ← (Lean.fromJson? a : Except String (List Json)) with
+        | [x, yes] => return Cond.nilTest (← Lean.fromJson? x) (← Lean.fromJson? yes)
+        | _ => throw "a nil test is [error, yesIsNil]"
+      | _, _, _ => throw "a condition is {hard: x}, {cmp: [x, op, k]} or {nil: [x, yesIsNil]}"
 
 /-- A counter edge is `[pred, "const", k]` or `[pred, "add", d]`. -/
 def parseCounter (j : Json) : Except String Counter := do
@@ -144,11 +152,35 @@ def walk (j : Json) : Except String Json := do
       ("dropped", toJson ((P.sites.filter fun (b, _, _) => !(P.exits b).isEmpty).map
         fun (b, i, _) => siteJson (b, i)))]
 
+/-- The summary of a function: what `summaryLogs` says of each input, and what each rejected
+rule would say. `must` is the analyzer's rule, which the Go test holds to the analyzer, and the
+others name the programs that the floors count. -/
+def summary (j : Json) : Except String Json := do
+  let P ← parseProg (← j.getObjVal? "prog")
+  let inputs ← j.getObjValAs? (List Nat) "inputs"
+  match P.wfError with
+  | some why =>
+    return Json.mkObj [
+      ("wellFormed", toJson false), ("why", toJson why),
+      ("scc", toJson (P.wfCore && !P.checkScc))]
+  | none =>
+    return Json.mkObj [
+      ("wellFormed", toJson true),
+      ("forward", toJson P.forwardB),
+      ("logs", toJson (inputs.map fun p => Json.mkObj [
+        ("must", toJson (P.mustLogs p)),
+        ("noNil", toJson (P.mustLogsNoNil p)),
+        ("nonNil", toJson (P.mustLogsNonNil p)),
+        ("may", toJson (P.mayLogs p)),
+        ("mergeAny", toJson (P.mayMergeLogs p)),
+        ("opt", toJson (P.mustLogsOpt p))]))]
+
 def handle (line : String) : Json :=
   match (do
     let j ← Json.parse line
     match ← j.getObjValAs? String "fn" with
     | "walk" => walk j
+    | "summary" => summary j
     | other => throw s!"unknown function {other}" : Except String Json) with
   | .ok r => r
   | .error e => Json.mkObj [("error", toJson e)]

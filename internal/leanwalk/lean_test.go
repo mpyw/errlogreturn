@@ -24,6 +24,8 @@ import (
 
 // leanPackageSize is how many functions one generated package holds. The
 // analyzer and the model each take them in one run.
+//
+//declscope:shared // summary_lean_test.go packs its helpers the same way
 const leanPackageSize = 100
 
 // leanDefaultPrograms is how many programs a run generates when
@@ -73,6 +75,8 @@ func (r *leanRecorder) Errorf(format string, args ...any) {
 }
 
 // leanEnvInt reads a non-negative number from the environment.
+//
+//declscope:shared // summary_lean_test.go reads its own variables with it
 func leanEnvInt(t *testing.T, name string, fallback int) int {
 	t.Helper()
 	v := os.Getenv(name)
@@ -170,22 +174,22 @@ func TestAnalyzerAgreesWithLean(t *testing.T) {
 	t.Logf("%d programs, %d disagreements, %v", len(programs), failed, time.Since(start).Round(time.Millisecond))
 }
 
-// leanRun runs the analyzer on each package of sources, extracts every
-// function from the SSA the analyzer was given, and asks the model about each.
-// It fails the test for anything that is not a disagreement: a package that
-// does not compile, a function the extractor cannot read, a program the model
-// finds malformed.
-func leanRun(t *testing.T, sources []genSource) []*leanProgram {
+// leanAnalyze writes each source text as a package of its own, runs the analyzer on all of
+// them, and returns the results by the index of the text. It fails the test for anything that is
+// not a disagreement: a package that does not compile, or that the analyzer fails on.
+//
+//declscope:shared // summary_lean_test.go analyzes its helpers with it
+func leanAnalyze(t *testing.T, texts []string) []*analysistest.Result {
 	t.Helper()
 	dir := t.TempDir()
 	var patterns []string
-	for p, src := range sources {
+	for p, text := range texts {
 		pattern := fmt.Sprintf("gen%d", p)
 		file := filepath.Join(dir, "src", pattern, "gen.go")
 		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(file, []byte(src.text), 0o600); err != nil {
+		if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		patterns = append(patterns, pattern)
@@ -196,23 +200,42 @@ func leanRun(t *testing.T, sources []genSource) []*leanProgram {
 	if len(rec.failures) > 0 {
 		t.Fatalf("analysistest failed:\n%s", strings.Join(rec.failures, "\n"))
 	}
-	if len(results) != len(sources) {
-		t.Fatalf("analysistest returned %d of %d packages", len(results), len(sources))
+	if len(results) != len(texts) {
+		t.Fatalf("analysistest returned %d of %d packages", len(results), len(texts))
 	}
-
-	var programs []*leanProgram
+	out := make([]*analysistest.Result, len(texts))
 	for _, res := range results {
 		if res.Err != nil {
 			t.Fatalf("the analyzer failed: %v", res.Err)
 		}
 		pkg := res.Action.Package
 		p, err := strconv.Atoi(strings.TrimPrefix(pkg.PkgPath, "gen"))
-		if err != nil || p >= len(sources) {
+		if err != nil || p >= len(texts) || out[p] != nil {
 			t.Fatalf("analysistest returned the package %q", pkg.PkgPath)
 		}
 		if len(pkg.Errors) > 0 {
-			t.Fatalf("package %s has errors: %v\n%s", pkg.PkgPath, pkg.Errors, sources[p].text)
+			t.Fatalf("package %s has errors: %v\n%s", pkg.PkgPath, pkg.Errors, texts[p])
 		}
+		out[p] = res
+	}
+	return out
+}
+
+// leanRun runs the analyzer on each package of sources, extracts every
+// function from the SSA the analyzer was given, and asks the model about each.
+// It fails the test for anything that is not a disagreement: a package that
+// does not compile, a function the extractor cannot read, a program the model
+// finds malformed.
+func leanRun(t *testing.T, sources []genSource) []*leanProgram {
+	t.Helper()
+	texts := make([]string, len(sources))
+	for p, src := range sources {
+		texts[p] = src.text
+	}
+	results := leanAnalyze(t, texts)
+
+	var programs []*leanProgram
+	for p, res := range results {
 		programs = append(programs, leanExtractAll(t, p, sources[p], res)...)
 	}
 	slices.SortFunc(programs, func(a, b *leanProgram) int {

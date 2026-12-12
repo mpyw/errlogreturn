@@ -42,6 +42,10 @@ inductive Instr where
   | call (dst : ValId)
   /-- A call to a logger with `arg`. -/
   | log (arg : ValId)
+  /-- A call of the function itself, handing `arg` over as the input that a summary is asked
+  about, in a function that has that one input. Its result is not read. Only the summary of the
+  function reads it (`MustLog.lean`): the walk does not. -/
+  | callSelf (arg : ValId)
   deriving Repr, DecidableEq
 
 /-- A comparison of a counter with a constant. -/
@@ -76,6 +80,11 @@ inductive Cond where
   | hard (x : ValId)
   /-- The counter `x` compared with the constant `k`: `x op k` is the branch's `yes`. -/
   | cmp (x : ValId) (op : CmpOp) (k : Int)
+  /-- The error `x` compared with `nil`, as `x == nil` when `yesIsNil` and as `x != nil`
+  when not. It is not a counter, so the loop rule does not read it; the summary of a function
+  reads it when `x` is the input itself (`summaryNilEdge`), and not a merge that holds it.
+  The walk takes either edge. -/
+  | nilTest (x : ValId) (yesIsNil : Bool)
   deriving Repr, DecidableEq
 
 /-- Whether the condition is computed from the counter `x` (`loop.Uses`). -/
@@ -83,6 +92,7 @@ def Cond.reads : Cond → ValId → Bool
   | .opaque, _ => false
   | .hard y, x => y == x
   | .cmp y _ _, x => y == x
+  | .nilTest _ _, _ => false
 
 /-- The operand of a counter on an edge into its block: a constant, or a number the
 program is handed (`free`), on an edge from outside the loop, and the counter plus a constant
@@ -134,6 +144,7 @@ def Term.succs : Term → List BlockId
 def Instr.callDst : Instr → Option ValId
   | .call d => some d
   | .log _ => none
+  | .callSelf _ => none
 
 def Block.callDsts (b : Block) : List ValId := b.body.filterMap Instr.callDst
 

@@ -112,7 +112,7 @@ theorem wfB_sound (h : P.wfB = true) : WF P := by
   have hblk : ∀ {t : BlockId} {blk : Block}, P.block? t = some blk →
       t ∈ List.range P.n := fun hb => List.mem_range.mpr (block_lt hb)
   refine ⟨hn', fun p t ht => (hedge p t ht).1, fun p h0 => (hedge p 0 h0).2 rfl, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro blk hb
     unfold Prog.checkEntry at hen
     rw [hb] at hen
@@ -155,6 +155,12 @@ theorem wfB_sound (h : P.wfB = true) : WF P := by
     simp only [Bool.and_eq_true] at this
     have h1 := (List.all_eq_true.mp this.1.1) φ hφ
     exact definedAt_spec ((List.all_eq_true.mp h1) (p, e) he)
+  · intro t blk a hb hl
+    have := (List.all_eq_true.mp hus) t (hblk hb)
+    rw [hb] at this
+    simp only [Bool.and_eq_true] at this
+    have h1 := (List.all_eq_true.mp this.1.2) _ hl
+    exact definedAt_spec h1
   · intro t blk a hb hl
     have := (List.all_eq_true.mp hus) t (hblk hb)
     rw [hb] at this
@@ -237,6 +243,18 @@ theorem WF.val_log (hwf : WF P) {τ : List BlockId} (hτ : Trail P τ) {b : Bloc
     {a : ValId} (hb : τ.head? = some b) (hblk : P.block? b = some blk)
     (hl : Instr.log a ∈ blk.body) : P.val τ a ≠ none := by
   obtain ⟨q, blk', hq, hx, hdom⟩ := hwf.logDom b blk a hblk hl
+  cases τ with
+  | nil => simp at hb
+  | cons y τ' =>
+    simp at hb; subst hb
+    exact hwf.val_ne_none hτ q blk' a hq hx (hdom _ hτ)
+
+/-- A call of the function itself in a block that a run is in reads a value that the run
+holds. -/
+theorem WF.val_callSelf (hwf : WF P) {τ : List BlockId} (hτ : Trail P τ) {b : BlockId} {blk : Block}
+    {a : ValId} (hb : τ.head? = some b) (hblk : P.block? b = some blk)
+    (hl : Instr.callSelf a ∈ blk.body) : P.val τ a ≠ none := by
+  obtain ⟨q, blk', hq, hx, hdom⟩ := hwf.callSelfDom b blk a hblk hl
   cases τ with
   | nil => simp at hb
   | cons y τ' =>

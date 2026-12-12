@@ -68,6 +68,9 @@ type extracted struct {
 	logArg  map[extractSite]int
 	// retLine maps each block that returns to the line of its return.
 	retLine map[int]int
+	// inputs are the names of the error parameters, in order: the inputs
+	// whose summary the model is asked about.
+	inputs []int
 }
 
 // extractError is raised for a function the extractor cannot translate.
@@ -130,6 +133,7 @@ func extractFunc(fset *token.FileSet, fn *ssa.Function) (ex extracted, err error
 		switch {
 		case extractIsError(p.Type()):
 			name(p)
+			ex.inputs = append(ex.inputs, ids[p])
 		case extractIsInt(p.Type()) && extractIsStart(p):
 			// The number a counter starts from: not an error, and no constant.
 		default:
@@ -150,7 +154,7 @@ func extractFunc(fset *token.FileSet, fn *ssa.Function) (ex extracted, err error
 				}
 				name(in)
 			case *ssa.Call:
-				if extractCallee(in, fail) == "mk" {
+				if extractCallee(fn, in, fail) == "mk" {
 					name(in)
 				}
 			}
@@ -195,9 +199,14 @@ func extractFunc(fset *token.FileSet, fn *ssa.Function) (ex extracted, err error
 				}
 				blk.Phis = append(blk.Phis, phi)
 			case *ssa.Call:
-				switch extractCallee(in, fail) {
+				switch extractCallee(fn, in, fail) {
 				case "mk":
 					blk.Body = append(blk.Body, map[string]int{"call": ids[in]})
+				case "self":
+					if len(in.Call.Args) < 1 {
+						fail("a recursive call with no argument")
+					}
+					blk.Body = append(blk.Body, map[string]int{"callSelf": operand(in.Call.Args[0])})
 				case "sink":
 					if len(in.Call.Args) != 1 {
 						fail("a call to sink has %d arguments", len(in.Call.Args))
@@ -218,7 +227,7 @@ func extractFunc(fset *token.FileSet, fn *ssa.Function) (ex extracted, err error
 					fail("block %d branches to one block twice", bi)
 				}
 				blk.Term = map[string]any{"branch": []int{number[b.Succs[0]], number[b.Succs[1]]}}
-				blk.Cond = extractCond(in.Cond, counters, fail)
+				blk.Cond = extractCond(in.Cond, counters, ids, fail)
 			case *ssa.Jump:
 				blk.Term = map[string]any{"jump": number[b.Succs[0]]}
 			case *ssa.Return:
@@ -312,12 +321,17 @@ func extractLinear(v ssa.Value) (base ssa.Value, off int64, ok bool) {
 	return v, 0, true
 }
 
-// extractCond reads the condition of a branch. A comparison of a counter, plus a constant,
+// extractCond reads the condition of a branch. A comparison of an error with nil is
+// {"nil": [error, yesIsNil]}, whatever the error is: the model reads it only when the error
+// is an input. A comparison of a counter, plus a constant,
 // with a constant is {"cmp": [counter, op, k]}. A comparison of arithmetic on a counter, such
 // as i%2 == 0, is {"hard": counter}: the rule reads that it uses the counter and not its
 // value. A condition that does not use a counter is nothing the model reads. Any other
 // use of a counter is a shape the model does not have, and fails.
-func extractCond(cond ssa.Value, counters map[*ssa.Phi]int, fail func(string, ...any)) map[string]any {
+func extractCond(cond ssa.Value, counters map[*ssa.Phi]int, ids map[ssa.Value]int, fail func(string, ...any)) map[string]any {
+	if c := extractNil(cond, ids); c != nil {
+		return c
+	}
 	reads := extractReads(cond, counters, make(map[ssa.Value]bool))
 	if reads == nil {
 		return nil
@@ -347,6 +361,32 @@ func extractCond(cond ssa.Value, counters map[*ssa.Phi]int, fail func(string, ..
 		fail("a comparison of a counter with something that is not a constant")
 	}
 	return map[string]any{"hard": counters[reads]}
+}
+
+// extractNil reads `x == nil` and `x != nil` of an error the model names. The branch's
+// first successor is the one where the comparison holds, so for `x == nil` it is the nil side.
+func extractNil(cond ssa.Value, ids map[ssa.Value]int) map[string]any {
+	b, ok := cond.(*ssa.BinOp)
+	if !ok || (b.Op != token.EQL && b.Op != token.NEQ) {
+		return nil
+	}
+	isNil := func(v ssa.Value) bool {
+		k, ok := v.(*ssa.Const)
+		return ok && k.IsNil()
+	}
+	x := b.X
+	switch {
+	case isNil(b.Y):
+	case isNil(b.X):
+		x = b.Y
+	default:
+		return nil
+	}
+	id, ok := ids[x]
+	if !ok {
+		return nil
+	}
+	return map[string]any{"nil": []any{id, b.Op == token.EQL}}
 }
 
 // extractReads returns a counter that v is computed from, through arithmetic and comparisons.
@@ -419,18 +459,21 @@ func extractOrder(fn *ssa.Function, fail func(string, ...any)) []*ssa.BasicBlock
 	return post
 }
 
-// extractCallee names the generated function a call calls: mk, sink or c. It
-// fails for any other call.
-func extractCallee(call *ssa.Call, fail func(string, ...any)) string {
+// extractCallee names the generated function a call calls: mk, sink, c, or self when it is
+// fn itself, which is a recursive call. It fails for any other call.
+func extractCallee(fn *ssa.Function, call *ssa.Call, fail func(string, ...any)) string {
 	f, ok := call.Call.Value.(*ssa.Function)
 	if !ok || call.Call.IsInvoke() || f.Pkg == nil || f.Pkg.Pkg.Name() != "gen" {
-		fail("a call to %s, which is not mk, sink or c", call.Call.Value)
+		fail("a call to %s, which is not mk, sink, c or the function itself", call.Call.Value)
+	}
+	if f == fn {
+		return "self"
 	}
 	switch f.Name() {
 	case "mk", "sink", "c":
 		return f.Name()
 	}
-	fail("a call to %s, which is not mk, sink or c", f.Name())
+	fail("a call to %s, which is not mk, sink, c or the function itself", f.Name())
 	return ""
 }
 

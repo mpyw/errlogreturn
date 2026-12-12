@@ -48,12 +48,16 @@ control() {
         failed=1
         return
     fi
-    local backup
+    local backup unmatched
     backup=$(mktemp)
     cp "$file" "$backup"
+    unmatched=$(unmatched_clause "$file" "$subst")
     perl -0pi -e "$subst" "$file"
     if cmp -s "$file" "$backup"; then
         echo "INCONCLUSIVE $name: the bug no longer applies to $file"
+        failed=1
+    elif [ -n "$unmatched" ]; then
+        echo "INCONCLUSIVE $name: part of the bug no longer applies to $file: $unmatched"
         failed=1
     elif $lean && ! rebuild_lean; then
         echo "BROKEN $name: the Lean model doesn't build with the bug, so lake build catches it, not the check"
@@ -70,6 +74,26 @@ control() {
         echo "BROKEN $name: the Lean model doesn't build once $file is restored"
         failed=1
     fi
+}
+
+# unmatched_clause <file> <perl substitution> prints the first s/// of a substitution
+# that changes nothing in the file. A bug of several clauses of which one has stopped
+# matching is a weaker bug, and the check may catch it for another reason, or not.
+unmatched_clause() {
+    perl -0e '
+        my ($file, $subst) = @ARGV;
+        open my $fh, "<", $file or die "$file: $!";
+        local $/;
+        my $orig = <$fh>;
+        for my $clause (split m{(?<=/); (?=s/)}, $subst) {
+            my $text = $orig;
+            eval "\$text =~ $clause; 1" or die "$clause: $@";
+            if ($text eq $orig) {
+                print $clause;
+                last;
+            }
+        }
+    ' "$1" "$2"
 }
 
 rebuild_lean() { (cd proof && lake build elrmodel >/dev/null 2>&1); }
@@ -117,7 +141,7 @@ control "the walk enters a block it has entered" internal/check.go \
 # Floors: a generator that stops writing a shape fails the test, instead of
 # passing it by not trying.
 control "the generator writes no loop" internal/leanwalk/gen_test.go \
-    's/if depth < g\.depth && g\.loops < 2 \{/if false {/; s/case g\.genPick\(22\):\n\t\tf\.body = append\(f\.body, g\.genLoopMotif\(\)\.\.\.\)/case false:\n\t\tf.body = append(f.body, g.genLoopMotif()...)/' \
+    's/if depth < g\.depth && g\.loops < 2 && !g\.helper \{/if false {/; s/case !g\.helper && g\.genPick\(22\):\n\t\tf\.body = append\(f\.body, g\.genLoopMotif\(\)\.\.\.\)/case false:\n\t\tf.body = append(f.body, g.genLoopMotif()...)/' \
     go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
 # The proofs hold for any text Main.lean prints, so only the differential
 # test sees a bug in it: the floors count what it prints, and the test
@@ -154,7 +178,7 @@ control "a test after the log is read at the value before it" internal/loop/loop
     's/\tif after \{\n\t\tlast \+= step\n\t\}/\tif false {\n\t\tlast += step\n\t}/' \
     go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
 control "the generator writes no counted loop" internal/leanwalk/gen_test.go \
-    's/case g\.genPick\(20\):\n\t\tf\.body = append\(f\.body, g\.genRetryMotif\(\)\.\.\.\)/case false:\n\t\tf.body = append(f.body, g.genRetryMotif()...)/; s/if g\.genPick\(45\) \{\n\t\ts\.count = /if false {\n\t\ts.count = /; s/if g\.genPick\(35\) \{\n\t\treturn g\.genCountHeader\(\)/if false {\n\t\treturn g.genCountHeader()/' \
+    's/case !g\.helper && g\.genPick\(20\):\n\t\tf\.body = append\(f\.body, g\.genRetryMotif\(\)\.\.\.\)/case false:\n\t\tf.body = append(f.body, g.genRetryMotif()...)/; s/if g\.genPick\(45\) \{\n\t\ts\.count = /if false {\n\t\ts.count = /; s/if g\.genPick\(35\) \{\n\t\treturn g\.genCountHeader\(\)/if false {\n\t\treturn g.genCountHeader()/' \
     go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
 control --lean "the Lean model reports with the rejected rule that takes every exit of a loop" proof/Main.lean \
     's/\("reports", toJson \(P\.reports\.map/("reports", toJson ((P.reportsWith true false).map/' \
@@ -166,6 +190,48 @@ control "the Lean port keeps an exit whatever the guard says on the last attempt
     bash -c 'cd proof && lake build'
 control "the Lean port reads the guard at the value before the last" proof/ErrLogReturn/Loop.lean \
     's/\| \.cmp _ op k => op\.holds last k == yes/| .cmp _ op k => op.holds (last - 1) k == yes/' \
+    bash -c 'cd proof && lake build'
+
+# A helper's summary says which inputs it logs on every path that returns, and a caller that
+# hands it an error and returns that error is reported (summaryLogs). TestSummaryAgreesWithLean
+# holds that to MustLog.lean: the nil edge counts (nil_edge_counts), only on the nil side
+# (nil_side_unsound), a merge counts what every edge carries (merge_any_edge_unsound), every
+# return must have logged (may_unsound), and a call of the function itself counts for nothing
+# (recursive_miss).
+control "the summary ignores the nil edge" internal/summary.go \
+    's/if i, ok := summaryNilEdge\(p, b, pos\); ok \{/if i, ok := summaryNilEdge(p, b, pos); ok \&\& false {/' \
+    go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+control "the summary takes the side where the input is not nil for the nil edge" internal/summary.go \
+    's/nilSide := p\.Succs\[0\]\n\tif cmp\.Op == token\.NEQ \{\n\t\tnilSide = p\.Succs\[1\]/nilSide := p.Succs[1]\n\tif cmp.Op == token.NEQ {\n\t\tnilSide = p.Succs[0]/' \
+    go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+control "a merge carries what any edge carries" internal/walker.go \
+    's/maps\.DeleteFunc\(common, func\(in ssa\.Value, _ bool\) bool \{ return !x\.inputs\[in\] \}\)/maps.Copy(common, x.inputs)/' \
+    go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+control "a helper logs an input when one of its returns has" internal/summary.go \
+    's/logs := summaryFull\(n\)\n\treturns := false/logs := make([]bool, n)\n\treturns := false/; s/logs\[k\] = logs\[k\] && out\[b\.Index\]\[k\]/logs[k] = logs[k] || out[b.Index][k]/' \
+    go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+control "a call of the function itself reads a summary that logs every input" internal/summary.go \
+    's/s := &summary\{flows: make\(\[\]uint64, len\(ins\)\), logs: make\(\[\]bool, len\(ins\)\)/s := \&summary{flows: make([]uint64, len(ins)), logs: summaryFull(len(ins))/' \
+    go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+control "the generator writes no test against nil" internal/leanwalk/gen_test.go \
+    's/if g\.helper && g\.genPick\(35\) \{\n\t\tf\.body = append\(g\.genNilMotif\(\)/if false {\n\t\tf.body = append(g.genNilMotif()/; s/if g\.helper && g\.genPick\(30\) \{\n\t\ts\.guard = g\.genNilGuard/if false {\n\t\ts.guard = g.genNilGuard/' \
+    go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+control "the generator writes no helper that calls itself" internal/leanwalk/gen_test.go \
+    's/if g\.helper && g\.params == 1 && g\.genPick\(8\) \{/if false {/; s/case g\.helper && f\.params == 1 && g\.genPick\(25\):/case false:/' \
+    go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+control --lean "the Lean model's summary ignores the nil edge" proof/Main.lean \
+    's/\("must", toJson \(P\.mustLogs p\)\)/("must", toJson (P.mustLogsNoNil p))/' \
+    go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+control --lean "the Lean model's summary counts a call of the function itself" proof/Main.lean \
+    's/\("must", toJson \(P\.mustLogs p\)\)/("must", toJson (P.mustLogsOpt p))/' \
+    go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+# The proofs state each rule's reading of a world. A port that takes the wrong side for the
+# nil edge, or counts a call of the function itself, fails them before the test runs.
+control "the Lean port takes the side where the input is not nil for the nil edge" proof/ErrLogReturn/MustLog.lean \
+    's/x == p && t == \(if yesIsNil then y else n\)\n  \| _ => false\n\n\/-- The rejected rule/x == p \&\& t == (if yesIsNil then n else y)\n  | _ => false\n\n\/-- The rejected rule/' \
+    bash -c 'cd proof && lake build'
+control "the Lean port counts a call of the function itself" proof/ErrLogReturn/MustLog.lean \
+    's/\| \.callSelf a => self && carries a/| .callSelf a => carries a/' \
     bash -c 'cd proof && lake build'
 
 echo
