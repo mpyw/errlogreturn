@@ -8,6 +8,8 @@ import (
 	"go/token"
 	"go/types"
 	"slices"
+	"strconv"
+	"strings"
 
 	"golang.org/x/tools/go/ssa"
 )
@@ -35,7 +37,7 @@ type extractCounter struct {
 // decides the branch ending the block, when one does.
 type extractBlock struct {
 	Phis     []extractPhi     `json:"phis"`
-	Body     []map[string]int `json:"body"`
+	Body     []map[string]any `json:"body"`
 	Term     map[string]any   `json:"term"`
 	Cond     map[string]any   `json:"cond,omitempty"`
 	Counters []extractCounter `json:"counters,omitempty"`
@@ -71,6 +73,11 @@ type extracted struct {
 	// inputs are the names of the error parameters, in order: the inputs
 	// whose summary the model is asked about.
 	inputs []int
+	// asks lists the helpers the function calls, itself included, in the order the analyzer
+	// meets the calls: the blocks in the order Go built them, and each block in order. The
+	// analyzer asks for the summary of a callee at its call (`sinkAt`), so this is the order
+	// in which summaries of the callees are built.
+	asks []int
 }
 
 // extractError is raised for a function the extractor cannot translate.
@@ -85,6 +92,14 @@ func (e extractError) Error() string { return fmt.Sprintf("%s: %s", e.fn.Name(),
 //
 //declscope:shared // lean_test.go extracts every generated function
 func extractFunc(fset *token.FileSet, fn *ssa.Function) (ex extracted, err error) {
+	return extractFuncIn(fset, fn, 0)
+}
+
+// extractFuncIn translates fn as a function of a cluster whose first helper is numbered base in
+// the package: the helpers it calls are numbered from 0 in the model's system.
+//
+//declscope:shared // summary_lean_test.go extracts each helper of a cluster
+func extractFuncIn(fset *token.FileSet, fn *ssa.Function, base int) (ex extracted, err error) {
 	fail := func(format string, args ...any) {
 		panic(extractError{fn, fmt.Sprintf(format, args...)})
 	}
@@ -99,6 +114,15 @@ func extractFunc(fset *token.FileSet, fn *ssa.Function) (ex extracted, err error
 	}()
 
 	order := extractOrder(fn, fail)
+	for _, b := range fn.Blocks {
+		for _, in := range b.Instrs {
+			if call, ok := in.(*ssa.Call); ok {
+				if kind, k := extractCallee(call, fail); kind == "fn" {
+					ex.asks = append(ex.asks, k-base)
+				}
+			}
+		}
+	}
 	number := make(map[*ssa.BasicBlock]int, len(order))
 	for i, b := range order {
 		number[b] = i
@@ -154,7 +178,7 @@ func extractFunc(fset *token.FileSet, fn *ssa.Function) (ex extracted, err error
 				}
 				name(in)
 			case *ssa.Call:
-				if extractCallee(fn, in, fail) == "mk" {
+				if kind, _ := extractCallee(in, fail); kind == "mk" {
 					name(in)
 				}
 			}
@@ -172,11 +196,11 @@ func extractFunc(fset *token.FileSet, fn *ssa.Function) (ex extracted, err error
 	ex.logArg = make(map[extractSite]int)
 	ex.retLine = make(map[int]int)
 	for bi, b := range order {
-		blk := extractBlock{Phis: []extractPhi{}, Body: []map[string]int{}}
+		blk := extractBlock{Phis: []extractPhi{}, Body: []map[string]any{}}
 		if bi == 0 {
 			for _, p := range fn.Params {
 				if id, ok := ids[p]; ok {
-					blk.Body = append(blk.Body, map[string]int{"call": id})
+					blk.Body = append(blk.Body, map[string]any{"call": id})
 				}
 			}
 		}
@@ -199,14 +223,16 @@ func extractFunc(fset *token.FileSet, fn *ssa.Function) (ex extracted, err error
 				}
 				blk.Phis = append(blk.Phis, phi)
 			case *ssa.Call:
-				switch extractCallee(fn, in, fail) {
+				kind, k := extractCallee(in, fail)
+				switch kind {
 				case "mk":
-					blk.Body = append(blk.Body, map[string]int{"call": ids[in]})
-				case "self":
-					if len(in.Call.Args) < 1 {
-						fail("a recursive call with no argument")
+					blk.Body = append(blk.Body, map[string]any{"call": ids[in]})
+				case "fn":
+					args := make([]int, len(in.Call.Args))
+					for i, a := range in.Call.Args {
+						args[i] = operand(a)
 					}
-					blk.Body = append(blk.Body, map[string]int{"callSelf": operand(in.Call.Args[0])})
+					blk.Body = append(blk.Body, map[string]any{"callFn": map[string]any{"g": k - base, "args": args}})
 				case "sink":
 					if len(in.Call.Args) != 1 {
 						fail("a call to sink has %d arguments", len(in.Call.Args))
@@ -215,7 +241,7 @@ func extractFunc(fset *token.FileSet, fn *ssa.Function) (ex extracted, err error
 					arg := operand(in.Call.Args[0])
 					ex.logLine[site] = fset.Position(in.Pos()).Line
 					ex.logArg[site] = arg
-					blk.Body = append(blk.Body, map[string]int{"log": arg})
+					blk.Body = append(blk.Body, map[string]any{"log": arg})
 				}
 			case *ssa.BinOp:
 				// A counter's step or a comparison of it: read where it is used.
@@ -459,22 +485,22 @@ func extractOrder(fn *ssa.Function, fail func(string, ...any)) []*ssa.BasicBlock
 	return post
 }
 
-// extractCallee names the generated function a call calls: mk, sink, c, or self when it is
-// fn itself, which is a recursive call. It fails for any other call.
-func extractCallee(fn *ssa.Function, call *ssa.Call, fail func(string, ...any)) string {
+// extractCallee names the generated function a call calls: mk, sink, c, or fn for a helper of the
+// package, which has the number k from its name, fn itself included. It fails for any other call.
+func extractCallee(call *ssa.Call, fail func(string, ...any)) (kind string, k int) {
 	f, ok := call.Call.Value.(*ssa.Function)
 	if !ok || call.Call.IsInvoke() || f.Pkg == nil || f.Pkg.Pkg.Name() != "gen" {
-		fail("a call to %s, which is not mk, sink, c or the function itself", call.Call.Value)
-	}
-	if f == fn {
-		return "self"
+		fail("a call to %s, which is not mk, sink, c or a helper", call.Call.Value)
 	}
 	switch f.Name() {
 	case "mk", "sink", "c":
-		return f.Name()
+		return f.Name(), 0
 	}
-	fail("a call to %s, which is not mk, sink, c or the function itself", f.Name())
-	return ""
+	n, err := strconv.Atoi(strings.TrimPrefix(f.Name(), "f"))
+	if err != nil || !strings.HasPrefix(f.Name(), "f") {
+		fail("a call to %s, which is not mk, sink, c or a helper", f.Name())
+	}
+	return "fn", n
 }
 
 // extractIsError reports whether t is the type error.

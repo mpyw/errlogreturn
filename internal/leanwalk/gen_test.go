@@ -29,9 +29,10 @@ import (
 // bound that is handed in (`Loop.lean`).
 //
 // A helper, which the summary test calls, is a function with no loop whose parameters are
-// errors. Its ifs may test a variable against nil, and it may call itself with one of its
-// variables: those are what the summary reads (`MustLog.lean`, `summaryNilEdge` and the
-// recursion).
+// errors. Its ifs may test a variable against nil, and it may call a helper of its cluster, itself
+// included, with variables of its own: those are what the summary reads (`MustLog.lean`,
+// `summaryNilEdge`, and `Sys.lean` for the calls). A cluster is a few helpers that call each
+// other and no others, so that the model gets one system of them (`genCluster`).
 
 // genKind says which statement a genStmt is.
 type genKind int
@@ -62,8 +63,9 @@ const (
 	genLoop
 	// genCont is `continue`, which goes back to the top of the innermost loop.
 	genCont
-	// genSelf is a call of the function itself, `f3(src)`, in a helper of one parameter.
-	genSelf
+	// genCallFn is a call of a helper of the cluster, `f3(p0, v1)`, which may be the helper
+	// itself. Its result is dropped.
+	genCallFn
 )
 
 // genCount is the header of a counted loop: a counter i<id> that starts at the
@@ -100,6 +102,10 @@ type genStmt struct {
 	count *genCount
 	// guard is what an if tests, nil for c().
 	guard *genGuard
+	// callee is the number of the helper that a genCallFn calls, in the package, and args
+	// the variables it is handed.
+	callee int
+	args   []int
 }
 
 // genFunc is a function of some error parameters and locals that returns an
@@ -110,8 +116,6 @@ type genFunc struct {
 	params int
 	locals []int
 	body   []genStmt
-	// name is what the function is called, which a genSelf calls.
-	name string
 	// ints is how many int parameters the function takes: s0, s1 and so on, the
 	// number each counted loop starts from. A loop has a parameter of its own,
 	// so that the comparisons of one loop never decide those of another: the model
@@ -143,9 +147,15 @@ type genGen struct {
 	counters []int
 	next     int
 	// helper is set for the functions of the summary test: no loop, a test against nil, and a
-	// call of itself. params is the number of error parameters of the function being generated.
+	// call of a helper of the cluster. params is the number of error parameters of the function
+	// being generated.
 	helper bool
 	params int
+	// cluster holds the number of error parameters of each helper of the cluster of the function
+	// being generated, self its place in it, and base the package's number of the cluster's
+	// first helper.
+	cluster    []int
+	self, base int
 	// switches is how many switches the statement being generated sits in, and
 	// loops how many loops.
 	switches, loops int
@@ -189,7 +199,7 @@ func (g *genGen) genFunc() genFunc {
 func (g *genGen) genFuncOnce() genFunc {
 	f := genFunc{params: g.r.IntN(3)}
 	if g.helper {
-		f.params = max(1, f.params)
+		f.params = g.cluster[g.self]
 	}
 	g.params = f.params
 	g.counters, g.next = nil, 0
@@ -215,6 +225,10 @@ func (g *genGen) genFuncOnce() genFunc {
 		g.top, g.arm, g.depth = 9, 3, 3
 	}
 	f.body = g.genList(0, g.r.IntN(g.top))
+	if g.helper && g.genPick(25) {
+		// A call that every path makes, so that what the callee logs, this helper logs.
+		f.body = append([]genStmt{g.genCallStmt()}, f.body...)
+	}
 	if g.helper && g.genPick(35) {
 		f.body = append(g.genNilMotif(), f.body...)
 	}
@@ -222,8 +236,8 @@ func (g *genGen) genFuncOnce() genFunc {
 		return f
 	}
 	switch {
-	case g.helper && f.params == 1 && g.genPick(25):
-		f.body = append(f.body, g.genSelfMotif()...)
+	case g.helper && g.genPick(30):
+		f.body = append(f.body, g.genCallMotif()...)
 	case !g.helper && g.genPick(20):
 		f.body = append(f.body, g.genRetryMotif()...)
 	case !g.helper && g.genPick(22):
@@ -339,20 +353,33 @@ func (g *genGen) genNilMotif() []genStmt {
 	return []genStmt{{kind: genIf, guard: g.genNilGuard(v, !ne), arms: [][]genStmt{{{kind: genLog, src: v}}, nil}}}
 }
 
-// genSelfMotif is the Recursive shape of the former must_log spec: the helper logs on its base
-// case, and calls itself on the other path.
+// genCallStmt is a call of a helper of the cluster, with a variable for each of its parameters.
+func (g *genGen) genCallStmt() genStmt {
+	callee := g.r.IntN(len(g.cluster))
+	args := make([]int, g.cluster[callee])
+	for i := range args {
+		args[i] = g.genVarIdx()
+	}
+	return genStmt{kind: genCallFn, callee: g.base + callee, args: args}
+}
+
+// genCallMotif is the Recursive shape of the former must_log spec, and the helper that only
+// forwards: the helper logs on a base case, or not, and calls a helper of its cluster, itself
+// or another, on the other path. A call of itself is the recursion the summary leaves out
+// (`recursive_miss`), and of another that calls it back, the mutual recursion
+// (`mutual_miss`).
 //
 //	if c() { sink(p0); return nil }
-//	f3(p0)
+//	f3(p0, v1)
 //	return nil
-func (g *genGen) genSelfMotif() []genStmt {
+func (g *genGen) genCallMotif() []genStmt {
 	v := g.genVarIdx()
-	base := []genStmt{{kind: genLog, src: v}, {kind: genRetNil}}
-	return []genStmt{
-		{kind: genIf, arms: [][]genStmt{base, nil}},
-		{kind: genSelf, src: v},
-		{kind: genRetNil},
+	call := g.genCallStmt()
+	if g.genPick(35) {
+		return []genStmt{call, {kind: genRetNil}}
 	}
+	base := []genStmt{{kind: genLog, src: v}, {kind: genRetNil}}
+	return []genStmt{{kind: genIf, arms: [][]genStmt{base, nil}}, call, {kind: genRetNil}}
 }
 
 // genRetryMotif is the retry loop of the former loop_exit spec: the loop makes an error,
@@ -505,8 +532,8 @@ func (g *genGen) genList(depth, n int) []genStmt {
 
 // genStmt generates one statement. A branch nests to g.depth.
 func (g *genGen) genStmt(depth int) genStmt {
-	if g.helper && g.params == 1 && g.genPick(8) {
-		return genStmt{kind: genSelf, src: g.genVarIdx()}
+	if g.helper && g.genPick(9) {
+		return g.genCallStmt()
 	}
 	for {
 		switch n := g.r.IntN(100); {
@@ -735,7 +762,6 @@ func (w *genWriter) genLine(depth int, format string, args ...any) int {
 
 // genRender writes f as the function name.
 func (w *genWriter) genRender(name string, f genFunc) {
-	f.name = name
 	var params []string
 	for i := range f.params {
 		params = append(params, f.genVar(i)+" error")
@@ -768,8 +794,12 @@ func (w *genWriter) genStmts(f genFunc, depth int, l []genStmt) {
 			w.genLine(depth, "%s = %s", f.genVar(s.dst), f.genVar(s.src))
 		case genLog:
 			w.genLine(depth, "sink(%s)", f.genVar(s.src))
-		case genSelf:
-			w.genLine(depth, "%s(%s)", f.name, f.genVar(s.src))
+		case genCallFn:
+			args := make([]string, len(s.args))
+			for i, a := range s.args {
+				args[i] = f.genVar(a)
+			}
+			w.genLine(depth, "f%d(%s)", s.callee, strings.Join(args, ", "))
 		case genRetVar:
 			w.genLine(depth, "return %s", f.genVar(s.src))
 		case genRetNil:
@@ -916,7 +946,15 @@ type genCaller struct {
 	line int
 }
 
-// genSummarySource is a package of helpers, f0, f1 and so on, and a caller of each input of each.
+// genCluster is a few helpers of a package, from first, that call each other and no others.
+//
+//declscope:shared // summary_lean_test.go asks the model about each cluster as one system
+type genCluster struct {
+	first, size int
+}
+
+// genSummarySource is a package of helpers, f0, f1 and so on, in clusters, and a caller of each
+// input of each.
 //
 //declscope:shared // summary_lean_test.go runs the analyzer on it
 type genSummarySource struct {
@@ -924,22 +962,34 @@ type genSummarySource struct {
 	funcs       []genFunc
 	first, last []int
 	callers     []genCaller
+	clusters    []genCluster
 }
 
-// genSummaryPackage generates a package of n helpers.
+// genSummaryPackage generates a package of n helpers. Most clusters are one or two helpers, and
+// the others are up to four.
 //
 //declscope:shared // summary_lean_test.go generates each package with it
 func genSummaryPackage(r *rand.Rand, n int) genSummarySource {
 	g := &genGen{r: r, helper: true}
 	w := &genWriter{lines: strings.Split(strings.TrimRight(genHeader, "\n"), "\n")}
 	var src genSummarySource
-	for i := range n {
-		f := g.genFunc()
-		w.genLine(0, "")
-		src.first = append(src.first, len(w.lines)+1)
-		w.genRender(fmt.Sprintf("f%d", i), f)
-		src.last = append(src.last, len(w.lines))
-		src.funcs = append(src.funcs, f)
+	for len(src.funcs) < n {
+		size := min(n-len(src.funcs), []int{1, 1, 1, 2, 2, 2, 3, 3, 4}[r.IntN(9)])
+		g.base = len(src.funcs)
+		g.cluster = make([]int, size)
+		for i := range g.cluster {
+			g.cluster[i] = max(1, r.IntN(3))
+		}
+		src.clusters = append(src.clusters, genCluster{first: g.base, size: size})
+		for i := range size {
+			g.self = i
+			f := g.genFunc()
+			w.genLine(0, "")
+			src.first = append(src.first, len(w.lines)+1)
+			w.genRender(fmt.Sprintf("f%d", g.base+i), f)
+			src.last = append(src.last, len(w.lines))
+			src.funcs = append(src.funcs, f)
+		}
 	}
 	for i, f := range src.funcs {
 		for j := range f.params {

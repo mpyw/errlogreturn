@@ -315,6 +315,7 @@ theorem logsFrom_mem {v : ValId} : ∀ (l : List Instr) (k i : Nat),
     cases ins with
     | call d => simp only [logsFrom] at h; exact List.mem_cons_of_mem _ (ih _ _ h)
     | callSelf a => simp only [logsFrom] at h; exact List.mem_cons_of_mem _ (ih _ _ h)
+    | callFn g args => simp only [logsFrom] at h; exact List.mem_cons_of_mem _ (ih _ _ h)
     | log a =>
       simp only [logsFrom, List.mem_cons, Prod.mk.injEq] at h
       rcases h with ⟨_, rfl⟩ | h
