@@ -46,6 +46,10 @@ inductive Instr where
   about, in a function that has that one input. Its result is not read. Only the summary of the
   function reads it (`MustLog.lean`): the walk does not. -/
   | callSelf (arg : ValId)
+  /-- A call of another function of the system, `g(args)`, with its result dropped. The
+  summary of the caller reads it through the summary of `g` (`Sys.lean`): an argument that the
+  summary says `g` logs is logged here. The walk does not read it. -/
+  | callFn (g : Nat) (args : List ValId)
   deriving Repr, DecidableEq
 
 /-- A comparison of a counter with a constant. -/
@@ -145,6 +149,7 @@ def Instr.callDst : Instr → Option ValId
   | .call d => some d
   | .log _ => none
   | .callSelf _ => none
+  | .callFn _ _ => none
 
 def Block.callDsts (b : Block) : List ValId := b.body.filterMap Instr.callDst
 

@@ -216,14 +216,14 @@ control "a call of the function itself reads a summary that logs every input" in
 control "the generator writes no test against nil" internal/leanwalk/gen_test.go \
     's/if g\.helper && g\.genPick\(35\) \{\n\t\tf\.body = append\(g\.genNilMotif\(\)/if false {\n\t\tf.body = append(g.genNilMotif()/; s/if g\.helper && g\.genPick\(30\) \{\n\t\ts\.guard = g\.genNilGuard/if false {\n\t\ts.guard = g.genNilGuard/' \
     go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
-control "the generator writes no helper that calls itself" internal/leanwalk/gen_test.go \
-    's/if g\.helper && g\.params == 1 && g\.genPick\(8\) \{/if false {/; s/case g\.helper && f\.params == 1 && g\.genPick\(25\):/case false:/' \
+control "the generator writes no call of a helper" internal/leanwalk/gen_test.go \
+    's/if g\.helper && g\.genPick\(9\) \{/if false {/; s/case g\.helper && g\.genPick\(30\):/case false:/; s/if g\.helper && g\.genPick\(25\) \{\n\t\t\/\/ A call/if false {\n\t\t\/\/ A call/' \
     go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
 control --lean "the Lean model's summary ignores the nil edge" proof/Main.lean \
-    's/\("must", toJson \(P\.mustLogs p\)\)/("must", toJson (P.mustLogsNoNil p))/' \
+    's/\("must", toJson \(view g k\)\)/("must", toJson (S.noNilLogs view g k))/' \
     go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
-control --lean "the Lean model's summary counts a call of the function itself" proof/Main.lean \
-    's/\("must", toJson \(P\.mustLogs p\)\)/("must", toJson (P.mustLogsOpt p))/' \
+control --lean "the Lean model's summary assumes the summary it builds" proof/Main.lean \
+    's/\("must", toJson \(view g k\)\)/("must", toJson (opt g k))/' \
     go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
 # The proofs state each rule's reading of a world. A port that takes the wrong side for the
 # nil edge, or counts a call of the function itself, fails them before the test runs.

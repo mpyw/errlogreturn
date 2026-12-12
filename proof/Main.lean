@@ -6,8 +6,11 @@ The model as a program, for the differential tests in the Go packages. Each line
 stdin is a JSON object naming a function and its arguments. Each line on stdout is that
 function's result, as JSON.
 
-`summary` takes a `prog` and the names of its `inputs`, and answers, for each, what the helper summary
-says of it (`mustLogs`) and what each rejected rule would say.
+`sys` takes the `funcs` of a system of helpers, each a `prog`, the names of its `inputs`, and the
+callees it `asks` for in the order the analyzer meets them. It answers, for each input of each, what
+the analyzer's summary says of it (`Sys.analyzeAll`, which the analyzer's order of summarizing
+decides) and what each rejected rule would say. `reversed` is the summary when the helpers are met
+in the other order, and `optFix` says that the assumed summary `opt` is one that the rule accepts.
 
 `walk` takes a `prog` and answers what the analyzer should report on it, which log calls
 have a run that logs and returns one value, which the rejected φ-expanding rule would
@@ -33,11 +36,12 @@ def parsePhi (j : Json) : Except String Phi := do
   return { dst := ← j.getObjValAs? Nat "dst", edges }
 
 def parseInstr (j : Json) : Except String Instr :=
-  match j.getObjVal? "call", j.getObjVal? "log", j.getObjVal? "callSelf" with
-  | .ok c, _, _ => do return .call (← Lean.fromJson? c)
-  | _, .ok l, _ => do return .log (← Lean.fromJson? l)
-  | _, _, .ok r => do return .callSelf (← Lean.fromJson? r)
-  | _, _, _ => throw "an instruction is {call: v}, {log: v} or {callSelf: v}"
+  match j.getObjVal? "call", j.getObjVal? "log", j.getObjVal? "callSelf", j.getObjVal? "callFn" with
+  | .ok c, _, _, _ => do return .call (← Lean.fromJson? c)
+  | _, .ok l, _, _ => do return .log (← Lean.fromJson? l)
+  | _, _, .ok r, _ => do return .callSelf (← Lean.fromJson? r)
+  | _, _, _, .ok f => do return .callFn (← f.getObjValAs? Nat "g") (← f.getObjValAs? (List Nat) "args")
+  | _, _, _, _ => throw "an instruction is {call: v}, {log: v}, {callSelf: v} or {callFn: {g, args}}"
 
 def parseTerm (j : Json) : Except String Term := do
   match j.getObjVal? "jump", j.getObjVal? "branch", j.getObjVal? "ret" with
@@ -152,35 +156,46 @@ def walk (j : Json) : Except String Json := do
       ("dropped", toJson ((P.sites.filter fun (b, _, _) => !(P.exits b).isEmpty).map
         fun (b, i, _) => siteJson (b, i)))]
 
-/-- The summary of a function: what `summaryLogs` says of each input, and what each rejected
-rule would say. `must` is the analyzer's rule, which the Go test holds to the analyzer, and the
-others name the programs that the floors count. -/
-def summary (j : Json) : Except String Json := do
-  let P ← parseProg (← j.getObjVal? "prog")
-  let inputs ← j.getObjValAs? (List Nat) "inputs"
-  match P.wfError with
-  | some why =>
-    return Json.mkObj [
-      ("wellFormed", toJson false), ("why", toJson why),
-      ("scc", toJson (P.wfCore && !P.checkScc))]
+def parseFn (j : Json) : Except String Fn := do
+  return {
+    prog := ← parseProg (← j.getObjVal? "prog")
+    inputs := ← j.getObjValAs? (List Nat) "inputs"
+    asks := ← j.getObjValAs? (List Nat) "asks" }
+
+/-- The summaries of a system of helpers: what `summaryLogs` says of each input, and what each
+rejected rule would say. `must` is the analyzer's rule, which the Go test holds to the analyzer, and
+the others name the programs that the floors count. -/
+def sys (j : Json) : Except String Json := do
+  let S : Sys ← (← j.getObjValAs? (List Json) "funcs").mapM parseFn
+  match S.zipIdx.findSome? fun (fn, i) => (fn.wfError S).map fun why => (i, why) with
+  | some (i, why) =>
+    return Json.mkObj [("wellFormed", toJson false), ("why", toJson s!"function {i}: {why}")]
   | none =>
+    let view := S.analyzeAll.logs
+    let reversed := (S.analyze (List.range S.length).reverse).logs
+    let opt := S.opt
     return Json.mkObj [
       ("wellFormed", toJson true),
-      ("forward", toJson P.forwardB),
-      ("logs", toJson (inputs.map fun p => Json.mkObj [
-        ("must", toJson (P.mustLogs p)),
-        ("noNil", toJson (P.mustLogsNoNil p)),
-        ("nonNil", toJson (P.mustLogsNonNil p)),
-        ("may", toJson (P.mayLogs p)),
-        ("mergeAny", toJson (P.mayMergeLogs p)),
-        ("opt", toJson (P.mustLogsOpt p))]))]
+      ("optFix", toJson S.optFixB),
+      ("funcs", toJson ((List.range S.length).map fun g =>
+        Json.mkObj [("logs", toJson ((List.range ((S[g]?.map (·.inputs.length)).getD 0)).map fun k =>
+          Json.mkObj [
+            ("must", toJson (view g k)),
+            ("noNil", toJson (S.noNilLogs view g k)),
+            ("nonNil", toJson (S.nonNilLogs view g k)),
+            ("may", toJson (S.mayLogs view g k)),
+            ("mergeAny", toJson (S.mergeAnyLogs view g k)),
+            ("opt", toJson (opt g k)),
+            ("reversed", toJson (reversed g k)),
+            ("noCalls", toJson (S.F (fun _ _ => false) g k)),
+            ("wrongArg", toJson (S.F (fun h _ => view h 0) g k))]))]))]
 
 def handle (line : String) : Json :=
   match (do
     let j ← Json.parse line
     match ← j.getObjValAs? String "fn" with
     | "walk" => walk j
-    | "summary" => summary j
+    | "sys" => sys j
     | other => throw s!"unknown function {other}" : Except String Json) with
   | .ok r => r
   | .error e => Json.mkObj [("error", toJson e)]
