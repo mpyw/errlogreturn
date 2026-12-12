@@ -166,13 +166,13 @@ control --lean "the Lean model counts no edge of a merge" proof/Main.lean \
 # exit that cannot follow it (loop.Exits): Retry.loop_exit, and the rejected rule
 # of Retry.loop_exit_naive.
 control "the walk takes every exit of a counted loop" internal/check.go \
-    's/exits:  loop\.Exits\(b\),/exits:  nil,/' \
+    's/exits:  loop\.Exits\(b\),/exits:  nil,/; s/\z/\nvar _ = loop.Exits\n/' \
     go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
 control "an exit is kept whatever the guard says on the last attempt" internal/loop/loop.go \
     's/ \|\| !logsAt\(h, b, phi, lc, body\) \{/ {/' \
     go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
 control "the exits of a loop with one test and no guard are dropped" internal/loop/loop.go \
-    's/if len\(lc\.tests\) == 1 && !readsCounter\(h, b, lc\.isTest, reads\) \{/if false {/' \
+    's/if len\(lc\.tests\) == 1 && !readsCounter\(h, b, lc\.isTest, reads\) \{/if false \&\& !readsCounter(h, b, lc.isTest, reads) {/' \
     go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
 control "a test after the log is read at the value before it" internal/loop/loop.go \
     's/\tif after \{\n\t\tlast \+= step\n\t\}/\tif false {\n\t\tlast += step\n\t}/' \
