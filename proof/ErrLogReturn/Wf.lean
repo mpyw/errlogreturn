@@ -29,6 +29,7 @@ where
     | [] => true
     | .log a :: rest => !(rest.filterMap Instr.callDst).contains a && go rest
     | .callSelf a :: rest => !(rest.filterMap Instr.callDst).contains a && go rest
+    | .callFn _ args :: rest => args.all (fun a => !(rest.filterMap Instr.callDst).contains a) && go rest
     | .call _ :: rest => go rest
 
 /-- The block that defines `x`. -/
@@ -55,6 +56,7 @@ def Prog.checkUses (P : Prog) : Bool :=
       && blk.body.all (fun i => match i with
           | .log a => P.definedAt a t
           | .callSelf a => P.definedAt a t
+          | .callFn _ args => args.all fun a => P.definedAt a t
           | .call _ => true)
       && (match blk.term with
           | .ret (some w) => P.definedAt w t
@@ -164,6 +166,9 @@ structure WF (P : Prog) : Prop where
   logDom : ∀ t blk a, P.block? t = some blk → Instr.log a ∈ blk.body →
     ∃ q blk', P.block? q = some blk' ∧ a ∈ blk'.defs ∧ P.Dom q t
   callSelfDom : ∀ t blk a, P.block? t = some blk → Instr.callSelf a ∈ blk.body →
+    ∃ q blk', P.block? q = some blk' ∧ a ∈ blk'.defs ∧ P.Dom q t
+  /-- An argument of a call of another function is defined where the call is. -/
+  callFnDom : ∀ t blk g args a, P.block? t = some blk → Instr.callFn g args ∈ blk.body → a ∈ args →
     ∃ q blk', P.block? q = some blk' ∧ a ∈ blk'.defs ∧ P.Dom q t
   retDom : ∀ t blk a, P.block? t = some blk → blk.term = .ret (some a) →
     ∃ q blk', P.block? q = some blk' ∧ a ∈ blk'.defs ∧ P.Dom q t

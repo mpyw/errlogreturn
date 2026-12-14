@@ -94,11 +94,33 @@ jobs:
         include:
           - name: Proof
             run: ./proof/verify.sh && go test -tags leanmodel -count=1 ./...
-          # Each seeded bug must make a check fail.
-          - name: Controls 1/2
-            run: ELR_CONTROLS_SHARD=1/2 ./scripts/controls.sh
-          - name: Controls 2/2
-            run: ELR_CONTROLS_SHARD=2/2 ./scripts/controls.sh
+          # Each seeded bug must make a check fail. A control costs up to 6
+          # minutes (the walk test alone takes 4), and the shards are the
+          # places of controls.sh modulo 12, so each job stays under 20.
+          - name: Controls 1/12
+            run: ELR_CONTROLS_SHARD=1/12 ./scripts/controls.sh
+          - name: Controls 2/12
+            run: ELR_CONTROLS_SHARD=2/12 ./scripts/controls.sh
+          - name: Controls 3/12
+            run: ELR_CONTROLS_SHARD=3/12 ./scripts/controls.sh
+          - name: Controls 4/12
+            run: ELR_CONTROLS_SHARD=4/12 ./scripts/controls.sh
+          - name: Controls 5/12
+            run: ELR_CONTROLS_SHARD=5/12 ./scripts/controls.sh
+          - name: Controls 6/12
+            run: ELR_CONTROLS_SHARD=6/12 ./scripts/controls.sh
+          - name: Controls 7/12
+            run: ELR_CONTROLS_SHARD=7/12 ./scripts/controls.sh
+          - name: Controls 8/12
+            run: ELR_CONTROLS_SHARD=8/12 ./scripts/controls.sh
+          - name: Controls 9/12
+            run: ELR_CONTROLS_SHARD=9/12 ./scripts/controls.sh
+          - name: Controls 10/12
+            run: ELR_CONTROLS_SHARD=10/12 ./scripts/controls.sh
+          - name: Controls 11/12
+            run: ELR_CONTROLS_SHARD=11/12 ./scripts/controls.sh
+          - name: Controls 12/12
+            run: ELR_CONTROLS_SHARD=12/12 ./scripts/controls.sh
 
     steps:
       - name: Checkout code

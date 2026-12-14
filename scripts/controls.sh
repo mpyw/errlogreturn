@@ -194,7 +194,7 @@ control "the Lean port reads the guard at the value before the last" proof/ErrLo
 
 # A helper's summary says which inputs it logs on every path that returns, and a caller that
 # hands it an error and returns that error is reported (summaryLogs). TestSummaryAgreesWithLean
-# holds that to MustLog.lean: the nil edge counts (nil_edge_counts), only on the nil side
+# holds that to the model (MustLog.lean for one function, Sys.lean across calls): the nil edge counts (nil_edge_counts), only on the nil side
 # (nil_side_unsound), a merge counts what every edge carries (merge_any_edge_unsound), every
 # return must have logged (may_unsound), and a call of the function itself counts for nothing
 # (recursive_miss).
@@ -210,28 +210,59 @@ control "a merge carries what any edge carries" internal/walker.go \
 control "a helper logs an input when one of its returns has" internal/summary.go \
     's/logs := summaryFull\(n\)\n\treturns := false/logs := make([]bool, n)\n\treturns := false/; s/logs\[k\] = logs\[k\] && out\[b\.Index\]\[k\]/logs[k] = logs[k] || out[b.Index][k]/' \
     go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
-control "a call of the function itself reads a summary that logs every input" internal/summary.go \
+control "a call back into a function being summarized reads a summary that logs every input" internal/summary.go \
     's/s := &summary\{flows: make\(\[\]uint64, len\(ins\)\), logs: make\(\[\]bool, len\(ins\)\)/s := \&summary{flows: make([]uint64, len(ins)), logs: summaryFull(len(ins))/' \
     go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
 control "the generator writes no test against nil" internal/leanwalk/gen_test.go \
     's/if g\.helper && g\.genPick\(35\) \{\n\t\tf\.body = append\(g\.genNilMotif\(\)/if false {\n\t\tf.body = append(g.genNilMotif()/; s/if g\.helper && g\.genPick\(30\) \{\n\t\ts\.guard = g\.genNilGuard/if false {\n\t\ts.guard = g.genNilGuard/' \
     go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
-control "the generator writes no helper that calls itself" internal/leanwalk/gen_test.go \
-    's/if g\.helper && g\.params == 1 && g\.genPick\(8\) \{/if false {/; s/case g\.helper && f\.params == 1 && g\.genPick\(25\):/case false:/' \
+control "the generator writes no call of a helper" internal/leanwalk/gen_test.go \
+    's/if g\.helper && g\.genPick\(9\) \{/if false {/; s/case g\.helper && g\.genPick\(30\):/case false:/; s/if g\.helper && g\.genPick\(25\) \{\n\t\t\/\/ A call/if false {\n\t\t\/\/ A call/' \
+    go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+# A call to another helper reads that helper's summary (sinkAt, compose_logs), the one of the
+# same position as the argument it hands over, and the helpers are met in source order, so that
+# a helper in a cycle reads the entry of one still being summarized (order_matters, mutual_miss).
+control "a call to a helper reads what the helper logs as nothing" internal/sink.go \
+    's/if i < len\(s\.logs\) && s\.logs\[i\] \{/if i < len(s.logs) \&\& s.logs[i] \&\& cl.fn == nil {/' \
+    go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+control "a call reads the first input of its callee for every argument" internal/sink.go \
+    's/if i < len\(s\.logs\) && s\.logs\[i\] \{/if i < len(s.logs) \&\& s.logs[min(i, 0)] {/' \
+    go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+control "the helpers are summarized from the last to the first" internal/run.go \
+    's/for _, fn := range fns \{\n\t\tc\.summary\(fn\)\n\t\}/for _, fn := range slices.Backward(fns) {\n\t\tc.summary(fn)\n\t}/' \
+    go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+control "the generator writes no call of a helper other than itself" internal/leanwalk/gen_test.go \
+    's/callee := g\.r\.IntN\(len\(g\.cluster\)\)\n/callee := g.self\n/' \
+    go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+control "the generator writes clusters of one helper" internal/leanwalk/gen_test.go \
+    's/\[\]int\{1, 1, 1, 2, 2, 2, 3, 3, 4\}\[r\.IntN\(9\)\]/1/' \
     go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
 control --lean "the Lean model's summary ignores the nil edge" proof/Main.lean \
-    's/\("must", toJson \(P\.mustLogs p\)\)/("must", toJson (P.mustLogsNoNil p))/' \
+    's/\("must", toJson \(view g k\)\)/("must", toJson (S.noNilLogs view g k))/' \
     go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
-control --lean "the Lean model's summary counts a call of the function itself" proof/Main.lean \
-    's/\("must", toJson \(P\.mustLogs p\)\)/("must", toJson (P.mustLogsOpt p))/' \
+control --lean "the Lean model's summary assumes the summary it builds" proof/Main.lean \
+    's/\("must", toJson \(view g k\)\)/("must", toJson (opt g k))/' \
+    go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+control --lean "the Lean model's summary meets the helpers in the other order" proof/Main.lean \
+    's/let view := S\.analyzeAll\.logs/let view := (S.analyze (List.range S.length).reverse).logs/' \
     go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
 # The proofs state each rule's reading of a world. A port that takes the wrong side for the
-# nil edge, or counts a call of the function itself, fails them before the test runs.
+# nil edge, counts a call of the function itself, or reads a call to another helper wrong
+# (Sys.lean), fails them before the test runs.
 control "the Lean port takes the side where the input is not nil for the nil edge" proof/ErrLogReturn/MustLog.lean \
     's/x == p && t == \(if yesIsNil then y else n\)\n  \| _ => false\n\n\/-- The rejected rule/x == p \&\& t == (if yesIsNil then n else y)\n  | _ => false\n\n\/-- The rejected rule/' \
     bash -c 'cd proof && lake build'
 control "the Lean port counts a call of the function itself" proof/ErrLogReturn/MustLog.lean \
     's/\| \.callSelf a => self && carries a/| .callSelf a => carries a/' \
+    bash -c 'cd proof && lake build'
+control "the Lean port counts a call to a helper whatever it hands over" proof/ErrLogReturn/Sys.lean \
+    's/(\| \.callFn h args => \(List\.range args\.length\)\.any fun k => v h k) && argCarries carries args k/$1/' \
+    bash -c 'cd proof && lake build'
+control "the Lean port reads a helper that is not summarized as logging every input" proof/ErrLogReturn/Sys.lean \
+    's/(\| some l => l\.getD k false\n  \| none => )false/${1}true/' \
+    bash -c 'cd proof && lake build'
+control "the Lean port summarizes a helper again while it is being summarized" proof/ErrLogReturn/Sys.lean \
+    's/if \(m\.get\? g\)\.isSome \|\| stack\.contains g then m/if (m.get? g).isSome then m/' \
     bash -c 'cd proof && lake build'
 
 echo
