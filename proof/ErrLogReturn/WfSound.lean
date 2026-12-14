@@ -167,7 +167,7 @@ theorem wfB_sound (h : P.wfB = true) : WF P := by
     simp only [Bool.and_eq_true] at this
     have h1 := (List.all_eq_true.mp this.1.2) _ hl
     exact definedAt_spec h1
-  · intro t blk g args a hb hl ha
+  · intro t blk g args dst a hb hl ha
     have := (List.all_eq_true.mp hus) t (hblk hb)
     rw [hb] at this
     simp only [Bool.and_eq_true] at this
@@ -270,9 +270,10 @@ theorem WF.val_callSelf (hwf : WF P) {τ : List BlockId} (hτ : Trail P τ) {b :
 /-- An argument of a call of another function, in a block that a run is in, is a value that the
 run holds. -/
 theorem WF.val_callFn (hwf : WF P) {τ : List BlockId} (hτ : Trail P τ) {b : BlockId} {blk : Block}
-    {g : Nat} {args : List ValId} {a : ValId} (hb : τ.head? = some b) (hblk : P.block? b = some blk)
-    (hl : Instr.callFn g args ∈ blk.body) (ha : a ∈ args) : P.val τ a ≠ none := by
-  obtain ⟨q, blk', hq, hx, hdom⟩ := hwf.callFnDom b blk g args a hblk hl ha
+    {g : Nat} {args : List ValId} {dst : Option ValId} {a : ValId} (hb : τ.head? = some b)
+    (hblk : P.block? b = some blk) (hl : Instr.callFn g args dst ∈ blk.body) (ha : a ∈ args) :
+    P.val τ a ≠ none := by
+  obtain ⟨q, blk', hq, hx, hdom⟩ := hwf.callFnDom b blk g args dst a hblk hl ha
   cases τ with
   | nil => simp at hb
   | cons y τ' =>

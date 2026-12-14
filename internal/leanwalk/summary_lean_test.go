@@ -47,19 +47,35 @@ type summaryRules struct {
 	// WrongArg is the rule that reads the summary of the first input of the callee for every
 	// argument of a call.
 	WrongArg bool `json:"wrongArg"`
+	// NoResult is the rule that reads a logged call result as carrying nothing (`carries`), which
+	// the analyzer's rule reads by may-flow (`pick_unsound`, #62).
+	NoResult bool `json:"noResult"`
+}
+
+// summaryFlows is what the model says of whether one input of a helper may reach its result.
+type summaryFlows struct {
+	// May is the summary's `flows` (`Sys.flowsAll`).
+	May bool `json:"may"`
+	// MustMerge is the rule that reads a φ-node as reaching an input only when every edge does.
+	MustMerge bool `json:"mustMerge"`
+	// NoCalls is the rule that reads a call result as reaching no input.
+	NoCalls bool `json:"noCalls"`
 }
 
 // summaryFunc is the model's answer for one helper.
 type summaryFunc struct {
-	Logs []summaryRules `json:"logs"`
+	Logs  []summaryRules `json:"logs"`
+	Flows []summaryFlows `json:"flows"`
 }
 
 // summaryAnswer is the model's answer to a request about one cluster of helpers.
 type summaryAnswer struct {
-	WellFormed bool          `json:"wellFormed"`
-	Why        string        `json:"why"`
-	OptFix     bool          `json:"optFix"`
-	Funcs      []summaryFunc `json:"funcs"`
+	WellFormed   bool          `json:"wellFormed"`
+	Why          string        `json:"why"`
+	OptFix       bool          `json:"optFix"`
+	FlowsFix     bool          `json:"flowsFix"`
+	CarriesSound bool          `json:"carriesSound"`
+	Funcs        []summaryFunc `json:"funcs"`
 }
 
 // summaryHelper is one generated helper with the model's answer for it.
@@ -70,8 +86,10 @@ type summaryHelper struct {
 	// number is the helper's number in the package.
 	number int
 	answer []summaryRules
-	// reported says, for each input, whether the analyzer reported the call in its caller.
-	reported []bool
+	flows  []summaryFlows
+	// reported says, for each input, whether the analyzer reported the call in its caller, and
+	// flowReported whether it reported the log of the result in its flow caller.
+	reported, flowReported []bool
 	// callees are the helpers it calls, by number in the package.
 	callees []int
 }
@@ -80,15 +98,19 @@ type summaryHelper struct {
 type summaryCluster struct {
 	helpers []*summaryHelper
 	answer  summaryAnswer
+	// acyclic says that a helper calls only the helpers before it, and may keep a result.
+	acyclic bool
 }
 
-// TestSummaryAgreesWithLean holds the analyzer's summary of what a helper logs to the Lean
-// model of it. The helpers come in clusters that call each other. Each helper has a caller for
-// each of its error parameters. The caller hands the helper a fresh error, and returns it after
-// the call. The analyzer reports that call exactly when the helper's summary says the parameter
-// is logged, so the report is what the summary says. The model gets the SSA of a cluster as a
-// system of functions, summarizes it in the order the analyzer does, and says what `Sys.analyzeAll`
-// says of each parameter. The two must agree on every helper.
+// TestSummaryAgreesWithLean holds the analyzer's summary of what a helper logs, and of what it may
+// return, to the Lean model of it. The helpers come in clusters that call each other. Each helper
+// has two callers for each of its error parameters. The first hands the helper a fresh error, and
+// returns it after the call. The analyzer reports that call exactly when the helper's summary says
+// the parameter is logged (`logs`). The second logs the helper's result and returns the parameter.
+// The analyzer reports that log call exactly when the summary says the parameter may reach the
+// result (`flows`). So the reports are what the summary says. The model gets the SSA of a cluster as
+// a system of functions, summarizes it in the order the analyzer does, and says what
+// `Sys.analyzeAll` and `Sys.flowsAll` say of each parameter. The two must agree on every helper.
 //
 // ELR_LEAN_SEED picks the programs, and ELR_LEAN_SUMMARIES says how many helpers there are. A
 // run of fewer helpers than the default has its floors scaled down with it.
@@ -166,13 +188,16 @@ func summaryRun(t *testing.T, sources []genSummarySource) []*summaryCluster {
 		if !c.answer.OptFix {
 			t.Fatalf("%s: the summary that assumes what it builds is not one the rule accepts, which its soundness needs (opt_sound)\n%s", c.helpers[0].name, summaryDescribe(c))
 		}
+		if !c.answer.FlowsFix {
+			t.Fatalf("%s: the model's flows are not closed under the rule, which their soundness needs (flowsAll_sound)\n%s", c.helpers[0].name, summaryDescribe(c))
+		}
 		if len(c.answer.Funcs) != len(c.helpers) {
 			t.Fatalf("%s: the model answered for %d of %d helpers", c.helpers[0].name, len(c.answer.Funcs), len(c.helpers))
 		}
 		for j, h := range c.helpers {
-			h.answer = c.answer.Funcs[j].Logs
-			if len(h.answer) != len(h.ex.inputs) {
-				t.Fatalf("%s: the model answered for %d of %d inputs", h.name, len(h.answer), len(h.ex.inputs))
+			h.answer, h.flows = c.answer.Funcs[j].Logs, c.answer.Funcs[j].Flows
+			if len(h.answer) != len(h.ex.inputs) || len(h.flows) != len(h.ex.inputs) {
+				t.Fatalf("%s: the model answered for %d and %d of %d inputs", h.name, len(h.answer), len(h.flows), len(h.ex.inputs))
 			}
 		}
 	}
@@ -206,7 +231,7 @@ func summaryExtract(t *testing.T, p int, src genSummarySource, res *analysistest
 	lines := strings.Split(src.text, "\n")
 	var out []*summaryCluster
 	for _, cl := range src.clusters {
-		c := &summaryCluster{}
+		c := &summaryCluster{acyclic: cl.acyclic}
 		for i := cl.first; i < cl.first+cl.size; i++ {
 			f := src.funcs[i]
 			name := fmt.Sprintf("f%d", i)
@@ -224,7 +249,7 @@ func summaryExtract(t *testing.T, p int, src genSummarySource, res *analysistest
 			}
 			h := &summaryHelper{
 				name: fmt.Sprintf("gen%d.%s", p, name), source: text, ex: ex,
-				number: i, reported: make([]bool, f.params),
+				number: i, reported: make([]bool, f.params), flowReported: make([]bool, f.params),
 			}
 			for _, k := range ex.asks {
 				h.callees = append(h.callees, cl.first+k)
@@ -232,6 +257,11 @@ func summaryExtract(t *testing.T, p int, src genSummarySource, res *analysistest
 			for _, caller := range src.callers {
 				if caller.helper == i {
 					h.reported[caller.input] = reportedLine[caller.line]
+				}
+			}
+			for _, caller := range src.flowCallers {
+				if caller.helper == i {
+					h.flowReported[caller.input] = reportedLine[caller.line]
 				}
 			}
 			c.helpers = append(c.helpers, h)
@@ -250,6 +280,11 @@ func summaryCompare(h *summaryHelper) string {
 			wrong = append(wrong, fmt.Sprintf("input %d: the model says logs=%v, the analyzer reports the call=%v", j, rules.Must, h.reported[j]))
 		}
 	}
+	for j, fl := range h.flows {
+		if fl.May != h.flowReported[j] {
+			wrong = append(wrong, fmt.Sprintf("input %d: the model says flows=%v, the analyzer reports the log of the result=%v", j, fl.May, h.flowReported[j]))
+		}
+	}
 	return strings.Join(wrong, "; ")
 }
 
@@ -260,7 +295,8 @@ func summaryDescribe(c *summaryCluster) string {
 	for _, o := range c.helpers {
 		prog, _ := json.Marshal(o.ex.prog)
 		rules, _ := json.Marshal(o.answer)
-		fmt.Fprintf(&b, "source of %s:\n%s\nprogram: %s\nasks: %v\nmodel: %s\nanalyzer reports the call for each input: %v\n", o.name, o.source, prog, o.ex.asks, rules, o.reported)
+		flows, _ := json.Marshal(o.flows)
+		fmt.Fprintf(&b, "source of %s:\n%s\nprogram: %s\nasks: %v\nmodel: %s\nmodel flows: %s\nanalyzer reports the call for each input: %v\nanalyzer reports the log of the result for each input: %v\n", o.name, o.source, prog, o.ex.asks, rules, flows, o.reported, o.flowReported)
 	}
 	return b.String()
 }
@@ -300,6 +336,27 @@ var summaryFloorMins = map[string]int{
 	"helpers in a cycle of two or more":                               300,
 	"logs of a mutually recursive helper that the summary leaves out": 20,
 	"clusters whose summary depends on the order":                     20,
+	// Call results: a helper that keeps one, both answers of `flows`, a flow that only the
+	// may reading of a φ-node gives, one that only a call result gives (`flows_sound`), and a log
+	// that only the may-flow through a logged call result gives (`pick_unsound`, #62).
+	"helpers that keep the result of a call":    150,
+	"inputs that may reach the result":          600,
+	"inputs that do not reach the result":       1300,
+	"flows through a φ-node":                    300,
+	"flows that only a call result gives":       20,
+	"logs that only a logged call result gives": 5,
+}
+
+// summaryKeepsResult reports whether the program has a call of a helper whose result it uses.
+func summaryKeepsResult(p extractProg) bool {
+	for _, b := range p.Blocks {
+		for _, in := range b.Body {
+			if call, ok := in["callFn"].(map[string]any); ok && call["dst"] != nil {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (f floorCounts) addCluster(c *summaryCluster) {
@@ -354,6 +411,22 @@ func (f floorCounts) addSummary(h *summaryHelper, cycle bool) {
 	if slices.ContainsFunc(h.callees, func(k int) bool { return k != h.number }) {
 		f["helpers that call another helper"]++
 	}
+	if summaryKeepsResult(h.ex.prog) {
+		f["helpers that keep the result of a call"]++
+	}
+	for _, fl := range h.flows {
+		if fl.May {
+			f["inputs that may reach the result"]++
+		} else {
+			f["inputs that do not reach the result"]++
+		}
+		if fl.May && !fl.MustMerge {
+			f["flows through a φ-node"]++
+		}
+		if fl.May && !fl.NoCalls {
+			f["flows that only a call result gives"]++
+		}
+	}
 	for j, r := range h.answer {
 		if r.Must {
 			f["inputs the summary says are logged"]++
@@ -391,6 +464,9 @@ func (f floorCounts) addSummary(h *summaryHelper, cycle bool) {
 		}
 		if r.WrongArg != r.Must {
 			f["inputs where the callee's first input would give another answer"]++
+		}
+		if r.Must && !r.NoResult {
+			f["logs that only a logged call result gives"]++
 		}
 	}
 }

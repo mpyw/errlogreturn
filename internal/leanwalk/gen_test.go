@@ -31,7 +31,11 @@ import (
 // A helper, which the summary test calls, is a function with no loop whose parameters are
 // errors. Its ifs may test a variable against nil, and it may call a helper of its cluster, itself
 // included, with variables of its own: those are what the summary reads (`MustLog.lean`,
-// `summaryNilEdge`, and `Sys.lean` for the calls).
+// `summaryNilEdge`, and `Sys.lean` for the calls). In a cluster with no cycle, a helper calls only
+// the helpers before it, and may keep the result of the call, `v0 = f2(p0, v1)`, which the summary's
+// `flows` reads (`Flows.lean`). A cluster that may have a cycle drops every result: the analyzer
+// reads `flows` of a helper still being summarized as it stands, which leaves out flows (#65), and
+// the model does not port that.
 
 // genKind says which statement a genStmt is.
 type genKind int
@@ -63,7 +67,7 @@ const (
 	// genCont is `continue`, which goes back to the top of the innermost loop.
 	genCont
 	// genCallFn is a call of a helper of the cluster, `f3(p0, v1)`, which may be the helper
-	// itself. Its result is dropped.
+	// itself. Its result is dropped, or, with result set, kept in dst: `v0 = f2(p0, v1)`.
 	genCallFn
 )
 
@@ -102,9 +106,10 @@ type genStmt struct {
 	// guard is what an if tests, nil for c().
 	guard *genGuard
 	// callee is the number of the helper that a genCallFn calls, in the package, and args
-	// the variables it is handed.
+	// the variables it is handed. result keeps its result in dst.
 	callee int
 	args   []int
+	result bool
 }
 
 // genFunc is a function of some error parameters and locals that returns an
@@ -155,6 +160,9 @@ type genGen struct {
 	// first helper.
 	cluster    []int
 	self, base int
+	// acyclic is set for a cluster where a helper calls only the helpers before it, and may keep
+	// the result of the call.
+	acyclic bool
 	// switches is how many switches the statement being generated sits in, and
 	// loops how many loops.
 	switches, loops int
@@ -228,6 +236,12 @@ func (g *genGen) genFuncOnce() genFunc {
 		// A call that every path makes, so that what the callee logs, this helper logs.
 		f.body = append([]genStmt{g.genCallStmt()}, f.body...)
 	}
+	if g.helper && g.acyclic && g.self > 0 && g.genPick(30) {
+		// A log of a call result that every path makes, so that a callee that may return an input
+		// makes this helper log it, by the may-flow of #62.
+		call := g.genResultCall()
+		f.body = append([]genStmt{call, {kind: genLog, src: call.dst}}, f.body...)
+	}
 	if g.helper && g.genPick(35) {
 		f.body = append(g.genNilMotif(), f.body...)
 	}
@@ -235,6 +249,8 @@ func (g *genGen) genFuncOnce() genFunc {
 		return f
 	}
 	switch {
+	case g.helper && g.acyclic && g.self > 0 && g.genPick(40):
+		f.body = append(f.body, g.genResultMotif()...)
 	case g.helper && g.genPick(30):
 		f.body = append(f.body, g.genCallMotif()...)
 	case !g.helper && g.genPick(20):
@@ -353,13 +369,59 @@ func (g *genGen) genNilMotif() []genStmt {
 }
 
 // genCallStmt is a call of a helper of the cluster, with a variable for each of its parameters.
+// In a cluster with no cycle, it calls a helper before this one, and the first helper, which has
+// none to call, makes an error instead.
 func (g *genGen) genCallStmt() genStmt {
-	callee := g.r.IntN(len(g.cluster))
+	n := len(g.cluster)
+	if g.acyclic {
+		n = g.self
+	}
+	if n == 0 {
+		return genStmt{kind: genCall, dst: g.genVarIdx()}
+	}
+	callee := g.r.IntN(n)
 	args := make([]int, g.cluster[callee])
 	for i := range args {
 		args[i] = g.genVarIdx()
 	}
 	return genStmt{kind: genCallFn, callee: g.base + callee, args: args}
+}
+
+// genResultCall is a call of a helper before this one that keeps its result,
+// `v0 = f2(p0, v1)`, or a call to mk for a helper that is not in a cluster with no cycle, or that
+// has no helper before it.
+func (g *genGen) genResultCall() genStmt {
+	s := g.genCallStmt()
+	if s.kind == genCallFn && g.acyclic {
+		s.result, s.dst = true, g.genVarIdx()
+		// A parameter more often than not, so that the result may be an input.
+		for i := range s.args {
+			if g.genPick(50) {
+				s.args[i] = g.genParam()
+			}
+		}
+	}
+	return s
+}
+
+// genResultMotif keeps the result of a call, and logs it, returns it, or both: what the summary's
+// `flows` reads (`flows_sound`), and a log of a result, which the summary's `logs` reads by
+// may-flow (`pick_unsound`, #62).
+//
+//	v0 = f2(p0, v1)
+//	sink(v0)
+//	return v0
+func (g *genGen) genResultMotif() []genStmt {
+	call := g.genResultCall()
+	out := []genStmt{call}
+	if g.genPick(50) {
+		out = append(out, genStmt{kind: genLog, src: call.dst})
+	}
+	ret := call.dst
+	if g.genPick(40) {
+		ret = g.genVarIdx()
+	}
+	return append(out, genStmt{kind: genRetVar, src: ret})
 }
 
 // genCallMotif is a call of a helper of the cluster, itself or another, and a return. A base
@@ -530,6 +592,9 @@ func (g *genGen) genList(depth, n int) []genStmt {
 
 // genStmt generates one statement. A branch nests to g.depth.
 func (g *genGen) genStmt(depth int) genStmt {
+	if g.helper && g.acyclic && g.genPick(9) {
+		return g.genResultCall()
+	}
 	if g.helper && g.genPick(9) {
 		return g.genCallStmt()
 	}
@@ -797,7 +862,11 @@ func (w *genWriter) genStmts(f genFunc, depth int, l []genStmt) {
 			for i, a := range s.args {
 				args[i] = f.genVar(a)
 			}
-			w.genLine(depth, "f%d(%s)", s.callee, strings.Join(args, ", "))
+			if s.result {
+				w.genLine(depth, "%s = f%d(%s)", f.genVar(s.dst), s.callee, strings.Join(args, ", "))
+			} else {
+				w.genLine(depth, "f%d(%s)", s.callee, strings.Join(args, ", "))
+			}
 		case genRetVar:
 			w.genLine(depth, "return %s", f.genVar(s.src))
 		case genRetNil:
@@ -945,10 +1014,12 @@ type genCaller struct {
 }
 
 // genCluster is a few helpers of a package, from first, that call each other and no others.
+// acyclic says that a helper calls only the helpers before it, and may keep a result.
 //
 //declscope:shared // summary_lean_test.go asks the model about each cluster as one system
 type genCluster struct {
 	first, size int
+	acyclic     bool
 }
 
 // genSummarySource is a package of helpers, f0, f1 and so on, in clusters, and a caller of each
@@ -960,6 +1031,9 @@ type genSummarySource struct {
 	funcs       []genFunc
 	first, last []int
 	callers     []genCaller
+	// flowCallers log the result of the helper, and return one of its parameters: the line is the
+	// log call's.
+	flowCallers []genCaller
 	clusters    []genCluster
 }
 
@@ -973,11 +1047,12 @@ func genSummaryPackage(r *rand.Rand, n int) genSummarySource {
 	for len(src.funcs) < n {
 		size := min(n-len(src.funcs), []int{1, 1, 1, 2, 2, 2, 3, 3, 4}[r.IntN(9)])
 		g.base = len(src.funcs)
+		g.acyclic = r.IntN(100) < 30
 		g.cluster = make([]int, size)
 		for i := range g.cluster {
 			g.cluster[i] = max(1, r.IntN(3))
 		}
-		src.clusters = append(src.clusters, genCluster{first: g.base, size: size})
+		src.clusters = append(src.clusters, genCluster{first: g.base, size: size, acyclic: g.acyclic})
 		for i := range size {
 			g.self = i
 			f := g.genFunc()
@@ -993,6 +1068,9 @@ func genSummaryPackage(r *rand.Rand, n int) genSummarySource {
 			w.genLine(0, "")
 			line := w.genCaller(fmt.Sprintf("call%d_%d", i, j), fmt.Sprintf("f%d", i), f, j)
 			src.callers = append(src.callers, genCaller{helper: i, input: j, line: line})
+			w.genLine(0, "")
+			line = w.genFlowCaller(fmt.Sprintf("flow%d_%d", i, j), fmt.Sprintf("f%d", i), f, j)
+			src.flowCallers = append(src.flowCallers, genCaller{helper: i, input: j, line: line})
 		}
 	}
 	src.text = strings.Join(w.lines, "\n") + "\n"
@@ -1008,6 +1086,24 @@ func (w *genWriter) genCaller(name, helper string, f genFunc, input int) int {
 		args = append(args, fmt.Sprintf("a%d", i))
 	}
 	line := w.genLine(1, "%s(%s)", helper, strings.Join(args, ", "))
+	w.genLine(1, "return a%d", input)
+	w.genLine(0, "}")
+	return line
+}
+
+// genFlowCaller writes the caller of helper that logs its result and returns the error of
+// parameter input, and returns the line of the log call. The analyzer reports that log call exactly
+// when the helper's summary says the parameter may reach the result (`flows`), since the walk reads
+// the result through it.
+func (w *genWriter) genFlowCaller(name, helper string, f genFunc, input int) int {
+	w.genLine(0, "func %s() error {", name)
+	var args []string
+	for i := range f.params {
+		w.genLine(1, "a%d := mk()", i)
+		args = append(args, fmt.Sprintf("a%d", i))
+	}
+	w.genLine(1, "r := %s(%s)", helper, strings.Join(args, ", "))
+	line := w.genLine(1, "sink(r)")
 	w.genLine(1, "return a%d", input)
 	w.genLine(0, "}")
 	return line

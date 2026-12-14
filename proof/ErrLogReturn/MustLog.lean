@@ -75,7 +75,7 @@ def Prog.genBy (P : Prog) (self : Bool) (carries : ValId → Bool) (b : BlockId)
       match i with
       | .log a => carries a
       | .callSelf a => self && carries a
-      | .callFn _ _ => false
+      | .callFn _ _ _ => false
       | .call _ => false
 
 /-- The edge from `q` to `t` is the nil edge of input `p`: `q` branches on `p == nil` (or
@@ -303,7 +303,7 @@ theorem allPaths_logged (hwf : WF P) (hfw : P.Forward) {p : ValId} (hp : P.IsInp
         obtain ⟨i, hi, hgi⟩ := hg
         cases i with
         | call d => simp at hgi
-        | callFn g args => simp at hgi
+        | callFn g args dst => simp at hgi
         | log a =>
           have hv : P.val (b :: τ) a ≠ none := hwf.val_log hτ rfl hb hi
           exact Or.inl ⟨b :: τ, b, blk, a, List.suffix_refl _, rfl, hb, hi,

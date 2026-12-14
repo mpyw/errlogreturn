@@ -140,8 +140,8 @@ func extractFuncIn(fset *token.FileSet, fn *ssa.Function, base int) (ex extracte
 		}
 	}
 
-	// Every error the program names gets an id: a parameter, a call to mk, or
-	// a φ-node.
+	// Every error the program names gets an id: a parameter, a call to mk, a
+	// call of a helper whose result is used, or a φ-node.
 	ids := make(map[ssa.Value]int)
 	next := 1
 	name := func(v ssa.Value) {
@@ -176,7 +176,7 @@ func extractFuncIn(fset *token.FileSet, fn *ssa.Function, base int) (ex extracte
 				}
 				name(in)
 			case *ssa.Call:
-				if kind, _ := extractCallee(in, fail); kind == "mk" {
+				if kind, _ := extractCallee(in, fail); kind == "mk" || kind == "fn" && len(*in.Referrers()) > 0 {
 					name(in)
 				}
 			}
@@ -185,7 +185,7 @@ func extractFuncIn(fset *token.FileSet, fn *ssa.Function, base int) (ex extracte
 	operand := func(v ssa.Value) int {
 		id, ok := ids[v]
 		if !ok {
-			fail("operand %s (%T) is not a parameter, a call to mk or a φ-node", v.Name(), v)
+			fail("operand %s (%T) is not a parameter, a call to mk or a helper, or a φ-node", v.Name(), v)
 		}
 		return id
 	}
@@ -230,7 +230,11 @@ func extractFuncIn(fset *token.FileSet, fn *ssa.Function, base int) (ex extracte
 					for i, a := range in.Call.Args {
 						args[i] = operand(a)
 					}
-					blk.Body = append(blk.Body, map[string]any{"callFn": map[string]any{"g": k - base, "args": args}})
+					call := map[string]any{"g": k - base, "args": args}
+					if id, ok := ids[in]; ok {
+						call["dst"] = id
+					}
+					blk.Body = append(blk.Body, map[string]any{"callFn": call})
 				case "sink":
 					if len(in.Call.Args) != 1 {
 						fail("a call to sink has %d arguments", len(in.Call.Args))

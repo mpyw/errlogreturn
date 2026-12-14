@@ -8,9 +8,12 @@ function's result, as JSON.
 
 `sys` takes the `funcs` of a system of helpers, each a `prog`, the names of its `inputs`, and the
 callees it `asks` for in the order the analyzer meets them. It answers, for each input of each, what
-the analyzer's summary says of it (`Sys.analyzeAll`, which the analyzer's order of summarizing
+the analyzer's summary says it logs (`Sys.analyzeAll`, which the analyzer's order of summarizing
 decides) and what each rejected rule would say. `reversed` is the summary when the helpers are met
 in the other order, and `optFix` says that the assumed summary `opt` is one that the rule accepts.
+`flows` says, for each input, whether it may reach the result (`Sys.flowsAll`), and what two other
+rules would say; `flowsFix` says that `flowsAll` is closed under the rule, which `flowsAll_sound`
+needs, and `carriesSound` that no log reads a call result that the must rule counts (#62).
 
 `walk` takes a `prog` and answers what the analyzer should report on it, which log calls
 have a run that logs and returns one value, which the rejected φ-expanding rule would
@@ -40,8 +43,13 @@ def parseInstr (j : Json) : Except String Instr :=
   | .ok c, _, _, _ => do return .call (← Lean.fromJson? c)
   | _, .ok l, _, _ => do return .log (← Lean.fromJson? l)
   | _, _, .ok r, _ => do return .callSelf (← Lean.fromJson? r)
-  | _, _, _, .ok f => do return .callFn (← f.getObjValAs? Nat "g") (← f.getObjValAs? (List Nat) "args")
-  | _, _, _, _ => throw "an instruction is {call: v}, {log: v}, {callSelf: v} or {callFn: {g, args}}"
+  | _, _, _, .ok f => do
+    let dst ← match f.getObjVal? "dst" with
+      | .ok d => some <$> Lean.fromJson? d
+      | .error _ => pure none
+    return .callFn (← f.getObjValAs? Nat "g") (← f.getObjValAs? (List Nat) "args") dst
+  | _, _, _, _ =>
+    throw "an instruction is {call: v}, {log: v}, {callSelf: v} or {callFn: {g, args, dst?}}"
 
 def parseTerm (j : Json) : Except String Term := do
   match j.getObjVal? "jump", j.getObjVal? "branch", j.getObjVal? "ret" with
@@ -174,11 +182,20 @@ def sys (j : Json) : Except String Json := do
     let view := S.analyzeAll.logs
     let reversed := (S.analyze (List.range S.length).reverse).logs
     let opt := S.opt
+    let inputs := fun g => List.range ((S[g]?.map (·.inputs.length)).getD 0)
     return Json.mkObj [
       ("wellFormed", toJson true),
       ("optFix", toJson S.optFixB),
+      ("flowsFix", toJson S.flowsFixB),
+      ("carriesSound", toJson S.carriesSoundB),
       ("funcs", toJson ((List.range S.length).map fun g =>
-        Json.mkObj [("logs", toJson ((List.range ((S[g]?.map (·.inputs.length)).getD 0)).map fun k =>
+        Json.mkObj [
+        ("flows", toJson ((inputs g).map fun k =>
+          Json.mkObj [
+            ("may", toJson (S.flowsAll g k)),
+            ("mustMerge", toJson (S.mustFlows S.flowsAll g k)),
+            ("noCalls", toJson (S.G (fun _ _ => false) g k))])),
+        ("logs", toJson ((inputs g).map fun k =>
           Json.mkObj [
             ("must", toJson (view g k)),
             ("noNil", toJson (S.noNilLogs view g k)),
@@ -188,7 +205,8 @@ def sys (j : Json) : Except String Json := do
             ("opt", toJson (opt g k)),
             ("reversed", toJson (reversed g k)),
             ("noCalls", toJson (S.F (fun _ _ => false) g k)),
-            ("wrongArg", toJson (S.F (fun h _ => view h 0) g k))]))]))]
+            ("wrongArg", toJson (S.F (fun h _ => view h 0) g k)),
+            ("noResult", toJson (S.noResultLogs view g k))]))]))]
 
 def handle (line : String) : Json :=
   match (do
