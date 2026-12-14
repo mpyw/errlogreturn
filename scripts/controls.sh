@@ -238,7 +238,7 @@ control "the helpers are summarized from the last to the first" internal/run.go 
     's/for _, fn := range fns \{\n\t\tc\.summary\(fn\)\n\t\}/for _, fn := range slices.Backward(fns) {\n\t\tc.summary(fn)\n\t}/' \
     go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
 control "the generator writes no call of a helper other than itself" internal/leanwalk/gen_test.go \
-    's/callee := g\.r\.IntN\(len\(g\.cluster\)\)\n/callee := g.self\n/' \
+    's/callee := g\.r\.IntN\(n\)\n/callee := g.self\n/' \
     go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
 control "the generator writes clusters of one helper" internal/leanwalk/gen_test.go \
     's/\[\]int\{1, 1, 1, 2, 2, 2, 3, 3, 4\}\[r\.IntN\(9\)\]/1/' \
@@ -262,7 +262,7 @@ control "the Lean port counts a call of the function itself" proof/ErrLogReturn/
     's/\| \.callSelf a => self && carries a/| .callSelf a => carries a/' \
     bash -c 'cd proof && lake build'
 control "the Lean port counts a call to a helper whatever it hands over" proof/ErrLogReturn/Sys.lean \
-    's/(\| \.callFn h args => \(List\.range args\.length\)\.any fun k => v h k) && argCarries carries args k/$1/' \
+    's/(\| \.callFn h args _ => \(List\.range args\.length\)\.any fun k => v h k) && argCarries carries args k/$1/' \
     bash -c 'cd proof && lake build'
 control "the Lean port reads a helper that is not summarized as logging every input" proof/ErrLogReturn/Sys.lean \
     's/(\| some l => l\.getD k false\n  \| none => )false/${1}true/' \
