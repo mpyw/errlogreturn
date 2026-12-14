@@ -16,12 +16,8 @@ import (
 // The directive is found by walking the syntax, so each place is a separate
 // case of that walk.
 func TestSinkDirectives(t *testing.T) {
-	dir := t.TempDir()
-	bin := filepath.Join(dir, "errlogreturn")
-	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("go build: %v\n%s", err, out)
-	}
-	mod := filepath.Join(dir, "mod")
+	bin := buildBinary(t)
+	mod := t.TempDir()
 	for name, src := range map[string]string{
 		"go.mod": "module example.com/e2e\n\ngo 1.27\n",
 		"p/p.go": `package p
