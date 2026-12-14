@@ -67,10 +67,9 @@ type summaryHelper struct {
 	name   string
 	source string
 	ex     extracted
-	// number is the helper's number in the package, and cluster the cluster it is in.
-	number  int
-	cluster genCluster
-	answer  []summaryRules
+	// number is the helper's number in the package.
+	number int
+	answer []summaryRules
 	// reported says, for each input, whether the analyzer reported the call in its caller.
 	reported []bool
 	// callees are the helpers it calls, by number in the package.
@@ -117,7 +116,7 @@ func TestSummaryAgreesWithLean(t *testing.T) {
 			if msg := summaryCompare(h); msg != "" {
 				failed++
 				if failed <= 5 {
-					t.Errorf("%s: %s\n%s", h.name, msg, summaryDescribe(c, h))
+					t.Errorf("%s: %s\n%s", h.name, msg, summaryDescribe(c))
 				}
 			}
 		}
@@ -162,10 +161,10 @@ func summaryRun(t *testing.T, sources []genSummarySource) []*summaryCluster {
 			t.Fatalf("%s: the model's answer %s: %v", c.helpers[0].name, raw, err)
 		}
 		if !c.answer.WellFormed {
-			t.Fatalf("%s: the model finds the extracted cluster malformed: %s\n%s", c.helpers[0].name, c.answer.Why, summaryDescribe(c, c.helpers[0]))
+			t.Fatalf("%s: the model finds the extracted cluster malformed: %s\n%s", c.helpers[0].name, c.answer.Why, summaryDescribe(c))
 		}
 		if !c.answer.OptFix {
-			t.Fatalf("%s: the summary that assumes what it builds is not one the rule accepts, which its soundness needs (opt_sound)\n%s", c.helpers[0].name, summaryDescribe(c, c.helpers[0]))
+			t.Fatalf("%s: the summary that assumes what it builds is not one the rule accepts, which its soundness needs (opt_sound)\n%s", c.helpers[0].name, summaryDescribe(c))
 		}
 		if len(c.answer.Funcs) != len(c.helpers) {
 			t.Fatalf("%s: the model answered for %d of %d helpers", c.helpers[0].name, len(c.answer.Funcs), len(c.helpers))
@@ -225,7 +224,7 @@ func summaryExtract(t *testing.T, p int, src genSummarySource, res *analysistest
 			}
 			h := &summaryHelper{
 				name: fmt.Sprintf("gen%d.%s", p, name), source: text, ex: ex,
-				number: i, cluster: cl, reported: make([]bool, f.params),
+				number: i, reported: make([]bool, f.params),
 			}
 			for _, k := range ex.asks {
 				h.callees = append(h.callees, cl.first+k)
@@ -254,8 +253,9 @@ func summaryCompare(h *summaryHelper) string {
 	return strings.Join(wrong, "; ")
 }
 
-// summaryDescribe prints a cluster, the model's program for helper h, and both answers.
-func summaryDescribe(c *summaryCluster, h *summaryHelper) string {
+// summaryDescribe prints each helper of c: its source, the model's program, the callees it asks
+// for, and both answers.
+func summaryDescribe(c *summaryCluster) string {
 	var b strings.Builder
 	for _, o := range c.helpers {
 		prog, _ := json.Marshal(o.ex.prog)
@@ -291,10 +291,8 @@ var summaryFloorMins = map[string]int{
 	"logs of a recursive helper that the summary leaves out": 40,
 	// A helper that calls another helper, and a log that only the call gives: the summary is
 	// built from the summary of a callee (`compose_logs`).
-	"helpers that call another helper": 700,
-	"logs that only a call gives":      60,
-	// A call of a helper whose input is logged only in one position: the argument that is
-	// handed over decides, so the summary reads the callee's input of the same position.
+	"helpers that call another helper":                                700,
+	"logs that only a call gives":                                     60,
 	"inputs where the callee's first input would give another answer": 10,
 	// Mutual recursion: the helpers of a cycle of two or more, the log that only the
 	// mutual recursion would give and the summary leaves out (`mutual_miss`), and the clusters
@@ -304,7 +302,6 @@ var summaryFloorMins = map[string]int{
 	"clusters whose summary depends on the order":                     20,
 }
 
-// addCluster counts the shapes of one cluster.
 func (f floorCounts) addCluster(c *summaryCluster) {
 	for _, h := range c.helpers {
 		if slices.ContainsFunc(h.answer, func(r summaryRules) bool { return r.Must != r.Reversed }) {

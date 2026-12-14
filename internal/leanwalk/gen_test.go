@@ -31,8 +31,7 @@ import (
 // A helper, which the summary test calls, is a function with no loop whose parameters are
 // errors. Its ifs may test a variable against nil, and it may call a helper of its cluster, itself
 // included, with variables of its own: those are what the summary reads (`MustLog.lean`,
-// `summaryNilEdge`, and `Sys.lean` for the calls). A cluster is a few helpers that call each
-// other and no others, so that the model gets one system of them (`genCluster`).
+// `summaryNilEdge`, and `Sys.lean` for the calls).
 
 // genKind says which statement a genStmt is.
 type genKind int
@@ -363,11 +362,10 @@ func (g *genGen) genCallStmt() genStmt {
 	return genStmt{kind: genCallFn, callee: g.base + callee, args: args}
 }
 
-// genCallMotif is the Recursive shape of the former must_log spec, and the helper that only
-// forwards: the helper logs on a base case, or not, and calls a helper of its cluster, itself
-// or another, on the other path. A call of itself is the recursion the summary leaves out
-// (`recursive_miss`), and of another that calls it back, the mutual recursion
-// (`mutual_miss`).
+// genCallMotif is a call of a helper of the cluster, itself or another, and a return. A base
+// case that logs and returns may come before the call. A call of itself is the recursion the
+// summary leaves out (`recursive_miss`), and of another that calls it back, the mutual
+// recursion (`mutual_miss`).
 //
 //	if c() { sink(p0); return nil }
 //	f3(p0, v1)
@@ -965,8 +963,7 @@ type genSummarySource struct {
 	clusters    []genCluster
 }
 
-// genSummaryPackage generates a package of n helpers. Most clusters are one or two helpers, and
-// the others are up to four.
+// genSummaryPackage generates a package of n helpers.
 //
 //declscope:shared // summary_lean_test.go generates each package with it
 func genSummaryPackage(r *rand.Rand, n int) genSummarySource {

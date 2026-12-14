@@ -74,9 +74,7 @@ type extracted struct {
 	// whose summary the model is asked about.
 	inputs []int
 	// asks lists the helpers the function calls, itself included, in the order the analyzer
-	// meets the calls: the blocks in the order Go built them, and each block in order. The
-	// analyzer asks for the summary of a callee at its call (`sinkAt`), so this is the order
-	// in which summaries of the callees are built.
+	// meets the calls: the blocks in the order Go built them, and each block in order.
 	asks []int
 }
 

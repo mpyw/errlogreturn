@@ -26,8 +26,6 @@ namespace ErrLogReturn
 
 variable {P : Prog}
 
-/-! ## The system -/
-
 /-- A function of a system: its body, its error parameters in order (each a call of the entry
 block), and the functions it calls in the order the analyzer first asks for their summaries
 (`summaryLogs` scans `fn.Blocks`, and each call it meets asks for its callee's summary). -/
@@ -62,7 +60,6 @@ theorem Instr.callOf_isCall {self : Nat} {i : Instr} {c : Nat × List ValId}
 
 `logsSys` is `logsBy` with a log of an argument that a callee logs counted as a log. -/
 
-/-- Argument `k` of a call carries the input. -/
 def argCarries (carries : ValId → Bool) (args : List ValId) (k : Nat) : Bool :=
   match args[k]? with
   | some a => carries a
@@ -83,7 +80,7 @@ def Prog.genSys (P : Prog) (self : Nat) (v : Nat → Nat → Bool) (carries : Va
       | .callSelf a => v self 0 && carries a
       | .callFn h args => (List.range args.length).any fun k => v h k && argCarries carries args k
 
-/-- The summary's `logs` of an input, from the view `v` of what the callees log. -/
+/-- The summary's `logs` of an input (`summaryLogs`), from the view `v` of what the callees log. -/
 def Prog.logsSys (P : Prog) (self : Nat) (v : Nat → Nat → Bool) (carries : ValId → Bool)
     (nil : BlockId → BlockId → Bool) : Bool :=
   !P.returnBlocks.isEmpty &&
@@ -168,8 +165,6 @@ theorem Sys.F_valid (S : Sys) {v : Nat → Nat → Bool} {g j : Nat} (h : S.F v 
     cases hj : fn.inputs[j]? with
     | none => simp [hj] at h
     | some p => exact ⟨fn, p, rfl, hj⟩
-
-/-! ## What a run logged, through the calls it made -/
 
 /-- The run `τ` of the function `self` handed `p` to a call whose callee `summ` says logs the
 argument: the call is in a block that `τ` entered, and the argument is the input `p` there. -/
@@ -321,7 +316,7 @@ def Sys.LogsDeep (S : Sys) : Nat → Nat → ValId → List BlockId → Prop
 `summ` itself, each says what runs do: every run of the function that completed, at any depth,
 and was handed a real error, logged it, or handed it to a call whose callee does, on every run
 of lower depth. A summary built from sound summaries is sound: the rule reads the callees from
-`summ`, and the proof is by the depth. -/
+`summ`. -/
 theorem Sys.logs_sound (S : Sys) (hwf : S.WF) (summ : Nat → Nat → Bool)
     (hpost : ∀ g j, summ g j = true → S.F summ g j = true) :
     ∀ (d g j : Nat) (fn : Fn) (p : ValId), S[g]? = some fn → fn.inputs[j]? = some p →
@@ -382,10 +377,8 @@ def Memo.logs (m : Memo) (g k : Nat) : Bool :=
 def Memo.add (m : Memo) (g : Nat) (l : List Bool) : Memo :=
   if (m.get? g).isSome then m else m ++ [(g, l)]
 
-/-- `checker.summary` for `logs`. `stack` holds the functions being summarized. A function that
-is on it, or complete, is not summarized again. Otherwise the callees are asked for, in the order
-of `asks`, and then the rule reads what they say. `fuel` bounds the depth: it is more than the
-number of functions, which is as deep as the stack gets. -/
+/-- `checker.summary` for `logs`. `stack` holds the functions being summarized. `fuel` bounds the
+depth: it is more than the number of functions, which is as deep as the stack gets. -/
 def Sys.summarize (S : Sys) : Nat → List Nat → Memo → Nat → Memo
   | 0, _, m, _ => m
   | fuel + 1, stack, m, g =>
@@ -560,10 +553,7 @@ theorem Memo.logs_spec {m : Memo} {g j : Nat} (h : m.logs g j = true) :
     | none => simp [hl] at h
     | some b => simpa [hl] using h
 
-/-- **A summary that the analyzer stores is sound, whatever order the functions are met in.**
-A function that is met while a callee of it is being summarized reads a summary that logs
-nothing, so what it stores is accepted by the rule that reads the complete summaries
-(`analyze_post`), and `logs_sound` holds for it. -/
+/-- **A summary that the analyzer stores is sound, whatever order the functions are met in.** -/
 theorem Sys.analyze_sound (S : Sys) (hwf : S.WF) (order : List Nat) :
     ∀ (d g j : Nat) (fn : Fn) (p : ValId), S[g]? = some fn → fn.inputs[j]? = some p →
       (S.analyze order).logs g j = true → ∀ τ, fn.prog.DoneS d τ → fn.prog.AvoidsNil p τ →
@@ -571,8 +561,6 @@ theorem Sys.analyze_sound (S : Sys) (hwf : S.WF) (order : List Nat) :
   S.logs_sound hwf (S.analyze order).logs fun g j hj => by
     obtain ⟨l, hl, hjl⟩ := Memo.logs_spec hj
     exact S.analyze_post order g l j hl hjl
-
-/-! ## Well-formedness of a system -/
 
 /-- `p` is a call of the entry block. -/
 def Prog.isInputB (P : Prog) (p : ValId) : Bool :=
@@ -598,7 +586,6 @@ def Fn.callsOk (S : Sys) (fn : Fn) : Bool :=
     | .callSelf _ => fn.inputs.length == 1
     | _ => true
 
-/-- The system is well-formed. -/
 def Sys.wfB (S : Sys) : Bool :=
   S.all fun fn =>
     fn.prog.wfB && fn.prog.forwardB && fn.inputs.all fn.prog.isInputB && fn.callsOk S
@@ -625,7 +612,6 @@ Each is the rule of `analyze` with one choice changed, in the view of the summar
 analyzer stored, so that a differential test can count the programs where a rejected rule and the
 analyzer's rule part (the floors), as `MustLog.lean` does for one function. -/
 
-/-- A rule for one input of one function. -/
 def Sys.byInput (S : Sys) (g j : Nat) (f : Prog → ValId → Bool) : Bool :=
   match S[g]? with
   | none => false
@@ -710,7 +696,7 @@ theorem Sys.opt_post (S : Sys) (hfix : S.optFixB = true) :
   exact h
 
 /-- The summary that assumes what it builds is sound when the rule accepts it, which `optFixB`
-checks. The analyzer's summaries are below it. -/
+checks. -/
 theorem Sys.opt_sound (S : Sys) (hwf : S.WF) (hfix : S.optFixB = true) :
     ∀ (d g j : Nat) (fn : Fn) (p : ValId), S[g]? = some fn → fn.inputs[j]? = some p →
       S.opt g j = true → ∀ τ, fn.prog.DoneS d τ → fn.prog.AvoidsNil p τ → S.LogsDeep d g p τ :=
@@ -730,7 +716,7 @@ def Fn.wfError (S : Sys) (fn : Fn) : Option String :=
 /-! ## Worlds
 
 The functions below are the ones the theorems are about, as `MustLog.lean` has `someWorld` and
-`selfWorld`. Each is checked well-formed by `decide`. -/
+`selfWorld`. -/
 
 /-- A helper that logs its input. -/
 def logsF : Fn where
@@ -808,7 +794,7 @@ theorem mutualOpt_post : ∀ g j, mutualOpt g j = true → mutualWorld.F mutualO
   | 0, _ => decide
   | 1, _ => decide
 
-/-- The run of `f0` that goes to the call, and not to the log. -/
+/-- The run of `f0` that goes to the call, and not to the log, does not log `p`. -/
 theorem mutualF0_unlogged : ¬ mutualF0.prog.Logged [2, 0] 1 := by
   rintro ⟨ρ, q, blk, a, hs, hq, hb, hl, -⟩
   simp only [List.suffix_cons_iff, List.suffix_nil] at hs
@@ -817,11 +803,7 @@ theorem mutualF0_unlogged : ¬ mutualF0.prog.Logged [2, 0] 1 := by
 
 /-- **Mutual recursion is a miss.** Each helper logs `p` on every run that returns, at any depth
 (`logs_sound` for the summary `mutualOpt`, which the rule accepts), and the run of `f0` that
-takes the call logs it only through `f1`. The analyzer says neither logs: whichever is met first
-reads the other's summary while it is being built, which logs nothing, so what it stores for
-the one met second, and with it for the first, logs nothing. A caller that returns the error it
-handed over is not reported, which leans toward silence, as it does for one function
-(`recursive_miss`). -/
+takes the call logs it only through `f1`. The analyzer says neither logs. -/
 theorem mutual_miss :
     mutualWorld.wfB = true ∧ mutualWorld.analyzeAll.logs 0 0 = false ∧
     mutualWorld.analyzeAll.logs 1 0 = false ∧ mutualWorld.F mutualOpt 0 0 = true ∧
