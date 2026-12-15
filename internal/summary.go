@@ -3,6 +3,7 @@ package internal
 import (
 	"go/token"
 	"go/types"
+	"maps"
 	"math"
 	"slices"
 
@@ -20,6 +21,11 @@ import (
 type summary struct {
 	// flows[i] is a bit set of the results input i may carry into.
 	flows []uint64
+	// mustFlows[i] is a bit set of the results that carry input i on
+	// every return that is not the nil constant. It is what a
+	// logged call result carries (walkerMustInputs), and a subset of flows
+	// once flows are final.
+	mustFlows []uint64
 	// logs[i] reports that input i is logged on every path that returns.
 	logs []bool
 	// must[i] reports that the function assigns the whole of what input i
@@ -86,6 +92,9 @@ func (c *checker) summaryEntry(fn *ssa.Function) *summary {
 	}
 	ins := summaryInputs(fn)
 	s := &summary{flows: make([]uint64, len(ins)), logs: make([]bool, len(ins)), writes: make([][][]int, len(ins))}
+	// mustFlows starts at every result and only narrows (summaryFlows).
+	all := uint64(1)<<min(fn.Signature.Results().Len(), 64) - 1
+	s.mustFlows = slices.Repeat([]uint64{all}, len(ins))
 	for i, in := range ins {
 		if _, iface := in.Type().Underlying().(*types.Interface); summaryPointer(in) && !iface {
 			s.writes[i] = [][]int{{}}
@@ -117,7 +126,8 @@ func (c *checker) summary(fn *ssa.Function) *summary {
 	return s
 }
 
-// summaryFlows fills the flows and fields of fn and returns its summary.
+// summaryFlows fills the flows, mustFlows and fields of fn and returns its
+// summary.
 //
 // flows is a may field, so the table to store is the least one that every
 // return keeps: a return that calls back into a function whose flows are
@@ -125,9 +135,12 @@ func (c *checker) summary(fn *ssa.Function) *summary {
 // another's open flows are a cluster, which the oldest of them, its root,
 // computes again until no table of it changes, as Tarjan's algorithm finds a
 // strongly connected component. Each pass only adds to flows and to fields,
-// whose paths walkerMaxPath bounds, so the repetition ends. A function read
-// before its cluster is done reads the table as it stands, which leans
-// toward silence; only a summary asked for from inside a flows walk, by a
+// whose paths walkerMaxPath bounds, so the repetition ends. mustFlows is a
+// must field, so its table is the greatest one: it starts at every result
+// and each pass only removes from it, so a recursive wrapper keeps what it
+// carries. A function read before its cluster is done reads flows as they
+// stand, which leans toward silence, and mustFlows as nothing
+// (summaryMustFlows); only a summary asked for from inside a flows walk, by a
 // read of memory, can do that.
 //
 //declscope:shared
@@ -170,14 +183,40 @@ func (c *checker) summaryFlows(fn *ssa.Function) *summary {
 	}
 	for _, m := range append(fr.members, fn) {
 		delete(c.flowsOpen, m)
-		c.summaries[m].flowed = true
+		ms := c.summaries[m]
+		ms.flowed = true
+		// A result with no flow carries nothing, as one that is never
+		// returned does.
+		for i := range ms.mustFlows {
+			ms.mustFlows[i] &= ms.flows[i]
+		}
 	}
 	return s
 }
 
+// summaryMustFlows is the mustFlows of fn, whose flows were asked for, as a
+// must trace reads them. A function whose cluster is not done reads as
+// carrying nothing, which leans toward silence, unless open asks for the
+// table as it stands.
+//
+//declscope:shared
+func (c *checker) summaryMustFlows(fn *ssa.Function, open bool) []uint64 {
+	s := c.summaries[fn]
+	if !s.flowed && !open {
+		return nil
+	}
+	return s.mustFlows
+}
+
 // summaryReturns adds to the flows and fields of fn what each of its returns
-// may hand back, reading the flows of its callees as they stand, and reports
-// whether it added anything.
+// may hand back, and removes from its mustFlows what a return does not hand
+// back, reading the tables of its callees as they stand. It reports whether
+// it changed anything.
+//
+// A nil constant, returned or on an edge of a returned φ-node, neither
+// carries an input nor leaves it out: a wrapper returns nil for nil. Which
+// path a return is on does not count, so `if errors.Is(err, io.EOF)
+// { return nil }` does not leave err out either.
 func (c *checker) summaryReturns(fn *ssa.Function) bool {
 	s := c.summaries[fn]
 	ins := summaryInputs(fn)
@@ -192,7 +231,12 @@ func (c *checker) summaryReturns(fn *ssa.Function) bool {
 				break
 			}
 			got, fields := c.walkerInputs(fn, []ssa.Value{r}, ret)
+			always, ok := c.summaryCarries(fn, r, ret)
 			for i, in := range ins {
+				if ok && !always[in] && s.mustFlows[i]&(1<<j) != 0 {
+					s.mustFlows[i] &^= 1 << j
+					changed = true
+				}
 				was := s.flows[i]
 				switch {
 				case got[in]:
@@ -211,6 +255,37 @@ func (c *checker) summaryReturns(fn *ssa.Function) bool {
 		}
 	}
 	return changed
+}
+
+// summaryCarries returns the inputs of fn that r, returned by ret, carries
+// whenever it is not nil, and false when r is only ever nil. It reads r as a
+// must trace reads it (walkerMustInputs), a φ-node by each edge that is not
+// the nil constant.
+func (c *checker) summaryCarries(fn *ssa.Function, r ssa.Value, ret *ssa.Return) (map[ssa.Value]bool, bool) {
+	var always map[ssa.Value]bool
+	seen := make(map[ssa.Value]bool)
+	var visit func(v ssa.Value, at ssa.Instruction)
+	visit = func(v ssa.Value, at ssa.Instruction) {
+		if seen[v] || summaryIsNil(v) {
+			return
+		}
+		seen[v] = true
+		if phi, ok := v.(*ssa.Phi); ok {
+			for _, e := range phi.Edges {
+				visit(e, phi)
+			}
+			return
+		}
+		got := c.walkerMustInputs(fn, []ssa.Value{v}, at, true)
+		if always == nil {
+			always = make(map[ssa.Value]bool)
+			maps.Copy(always, got)
+			return
+		}
+		maps.DeleteFunc(always, func(in ssa.Value, _ bool) bool { return !got[in] })
+	}
+	visit(r, ret)
+	return always, always != nil
 }
 
 // summaryMust finds the inputs fn stores to as a whole on every path that
@@ -453,7 +528,7 @@ func (c *checker) summaryLogs(fn *ssa.Function, ins []ssa.Value) []bool {
 			}
 			// The logged value must carry the input. A merge of err
 			// and another error logs err only on some paths.
-			for in := range c.walkerMustInputs(fn, u.values, instr) {
+			for in := range c.walkerMustInputs(fn, u.values, instr, false) {
 				if i, ok := pos[in]; ok {
 					gen[b.Index][i] = true
 				}

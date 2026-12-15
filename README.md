@@ -151,6 +151,9 @@ A function that logs its argument counts as a log call. This holds for a functio
 | Logs it only under another condition | `if !errors.Is(err, ErrCanceled) { slog.Error(...) }` | Not reported |
 | Logs it or another error | `e := err; if internal { e = ErrPublic }; slog.Error("failed", "err", e)` | Not reported |
 | Logs it, wrapped or not | `e := err; if wrap { e = fmt.Errorf("op: %w", err) }; slog.Error("failed", "err", e)` | Reported |
+| Logs what a wrapper returns, where the wrapper returns `nil` for `nil` | `slog.Error("failed", "err", errors.Wrap(err, "op"))` | Reported |
+| Logs what a wrapper returns, where the wrapper returns `nil` for an error it drops | `slog.Error("failed", "err", dropEOF(err))`, with `if errors.Is(err, io.EOF) { return nil }` in `dropEOF` | Reported |
+| Logs whichever of `err` and another error a function returns | `slog.Error("failed", "err", pick(err, other))` | Not reported |
 | Logs it and returns it | `slog.Error(...); return err` | The helper is reported. A caller that returns its result is not |
 
 <details>

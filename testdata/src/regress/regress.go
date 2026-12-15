@@ -2530,7 +2530,7 @@ func again() bool { return len(os.Args) > 1 }
 
 // flipFirst returns b, or, through the call of itself with the arguments
 // swapped, a. The return that calls itself comes first.
-func flipFirst(a, b error) error { // want flipFirst:"carries p0→r0, carries p1→r0"
+func flipFirst(a, b error) error { // want flipFirst:"^sometimes carries p0→r0, sometimes carries p1→r0$"
 	if again() {
 		return flipFirst(b, a)
 	}
@@ -2538,7 +2538,7 @@ func flipFirst(a, b error) error { // want flipFirst:"carries p0→r0, carries p
 }
 
 // flipLast is flipFirst with its returns in the other order.
-func flipLast(a, b error) error { // want flipLast:"carries p0→r0, carries p1→r0"
+func flipLast(a, b error) error { // want flipLast:"^sometimes carries p0→r0, sometimes carries p1→r0$"
 	if again() {
 		return b
 	}
@@ -2562,11 +2562,11 @@ func callerFlipLast() error {
 }
 
 // pingA and pingB call each other, and each may return either input.
-func pingA(a, b error) error { // want pingA:"carries p0→r0, carries p1→r0"
+func pingA(a, b error) error { // want pingA:"^sometimes carries p0→r0, sometimes carries p1→r0$"
 	return pingB(b, a)
 }
 
-func pingB(a, b error) error { // want pingB:"carries p0→r0, carries p1→r0"
+func pingB(a, b error) error { // want pingB:"^sometimes carries p0→r0, sometimes carries p1→r0$"
 	if again() {
 		return b
 	}

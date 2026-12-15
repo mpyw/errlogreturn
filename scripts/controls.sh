@@ -293,10 +293,30 @@ control "the Lean port summarizes a helper again while it is being summarized" p
 # result is read through the callee's flows (walker.call, calleeFlows).
 # TestSummaryAgreesWithLean holds that to the model (Flows.lean, flows_sound): a
 # φ-node reaches what any edge reaches, a result what a flowing argument
-# reaches, and a logged result counts for logs by that may-flow (pick_unsound, #62).
+# reaches. A logged result counts for logs only for what the callee carries on
+# every return that is not nil (mustFlows, mustFlowsAll); by the may-flow of
+# flows it said a helper logs both errors it picks from (pick_unsound, #62). A
+# return of nil, or a nil operand of a returned φ-node, asks nothing; counted
+# against the input, or let off only on its nil edge, it lost wrappers that
+# return nil for nil (nilWrap_logs, opaqueNilWrap_logs, testdata/src/nilwrap).
 control "a call result reaches no input" internal/walker.go \
-    's/whole, fields := w\.c\.calleeFlows\(call, idx\)\n\tfor _, in := range whole \{/whole, fields := w.c.calleeFlows(call, idx)\n\tfor _, in := range whole[:0] {/' \
+    's/whole, fields := w\.c\.calleeFlows\(call, idx, mode\)\n\tfor _, in := range whole \{/whole, fields := w.c.calleeFlows(call, idx, mode)\n\tfor _, in := range whole[:0] {/' \
     go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+control "a logged call result counts for logs by may-flow" internal/callee.go \
+    's/if mode == calleeMay \{/if mode != calleeMustOpen {/' \
+    go test -count=1 -run '^TestAnalyzer$' .
+control "a return of nil counts against carrying the input" internal/summary.go \
+    's/if seen\[v\] \|\| summaryIsNil\(v\) \{/if seen[v] {/' \
+    go test -count=1 -run '^TestAnalyzer$' .
+control "a nil operand of a returned φ-node counts against carrying the input" internal/summary.go \
+    's/if phi, ok := v\.\(\*ssa\.Phi\); ok \{/if phi, ok := v.(*ssa.Phi); ok \&\& false {/' \
+    go test -count=1 -run '^TestAnalyzer$' .
+control "the Lean port counts a return of nil against carrying the input" proof/ErrLogReturn/Sys.lean \
+    's/\(P\.returns \[r\]\)\.all \(P\.carriesCall v p/(P.returns [r]).any (P.carriesCall v p/' \
+    bash -c 'cd proof && lake build'
+control "the Lean port reads a logged call result by may-flow" proof/ErrLogReturn/Sys.lean \
+    's/P\.carriesCall S\.mustFlowsAll p/P.carriesCall S.flowsAll p/' \
+    bash -c 'cd proof && lake build'
 control "the extractor reads the result of a helper as a fresh error" internal/leanwalk/extract_test.go \
     's/if id, ok := ids\[in\]; ok \{\n(\t+)call\["dst"\] = id\n/if id, ok := ids[in]; ok {\n${1}blk.Body = append(blk.Body, map[string]any{"call": id})\n/' \
     go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
@@ -309,7 +329,7 @@ control "a call back into a function whose flows are being found reads them once
     's/for changed := true; fr\.low == d && changed; \{/for changed := false; fr.low == d \&\& changed; {/' \
     go test -count=1 -run '^TestAnalyzer$' .
 control --lean "the Lean model's flows read a φ-node by every edge" proof/Main.lean \
-    's/\("may", toJson \(S\.flowsAll g k\)\)/("may", toJson (S.mustFlows S.flowsAll g k))/' \
+    's/\("may", toJson \(S\.flowsAll g k\)\)/("may", toJson (S.mergeAllFlows S.flowsAll g k))/' \
     go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
 control --lean "the Lean model's summary reads a logged call result as carrying nothing" proof/Main.lean \
     's/\("must", toJson \(view g k\)\)/("must", toJson (S.noResultLogs view g k))/' \

@@ -8,7 +8,7 @@ import ErrLogReturn
 #print axioms ErrLogReturn.allPaths_logged
 #print axioms ErrLogReturn.allPaths_mono
 #print axioms ErrLogReturn.allPaths_run
-#print axioms ErrLogReturn.argCarries_congr
+#print axioms ErrLogReturn.argCarries_le
 #print axioms ErrLogReturn.block_lt
 #print axioms ErrLogReturn.block_of_lt
 #print axioms ErrLogReturn.Block.mem_defs_call
@@ -36,6 +36,7 @@ import ErrLogReturn
 #print axioms ErrLogReturn.dead_silent
 #print axioms ErrLogReturn.dead_some
 #print axioms ErrLogReturn.dead_succ
+#print axioms ErrLogReturn.deepWrap_logs
 #print axioms ErrLogReturn.defBlock_spec
 #print axioms ErrLogReturn.definedAt_spec
 #print axioms ErrLogReturn.doubleWorld_reported
@@ -50,7 +51,7 @@ import ErrLogReturn
 #print axioms ErrLogReturn.foldl_count_ge
 #print axioms ErrLogReturn.fresh_new
 #print axioms ErrLogReturn.ge8
-#print axioms ErrLogReturn.genSys_congr
+#print axioms ErrLogReturn.genSys_le
 #print axioms ErrLogReturn.genSys_mono
 #print axioms ErrLogReturn.head_cons
 #print axioms ErrLogReturn.identity_misses
@@ -113,6 +114,8 @@ import ErrLogReturn
 #print axioms ErrLogReturn.nil_side_unsound
 #print axioms ErrLogReturn.nilWorld_unlogged
 #print axioms ErrLogReturn.nilWorld_wf
+#print axioms ErrLogReturn.nilWrap_logs
+#print axioms ErrLogReturn.opaqueNilWrap_logs
 #print axioms ErrLogReturn.order_matters
 #print axioms ErrLogReturn.orderWorld_wf
 #print axioms ErrLogReturn.phi_miss
@@ -199,6 +202,7 @@ import ErrLogReturn
 #print axioms ErrLogReturn.Sys.flows_sound
 #print axioms ErrLogReturn.Sys.flowsAll_closed
 #print axioms ErrLogReturn.Sys.flowsAll_sound
+#print axioms ErrLogReturn.Sys.GMust_iff
 #print axioms ErrLogReturn.Sys.logs_sound
 #print axioms ErrLogReturn.Sys.opt_post
 #print axioms ErrLogReturn.Sys.opt_sound
@@ -239,6 +243,8 @@ import ErrLogReturn
 #print axioms ErrLogReturn.WF.val_ret
 #print axioms ErrLogReturn.wfB_sound
 #print axioms ErrLogReturn.withinBudgetB_sound
+#print axioms ErrLogReturn.wrap_flows
+#print axioms ErrLogReturn.wrap_logs
 #print axioms ErrLogReturn.Writer.add_alias
 #print axioms ErrLogReturn.Writer.add_input
 #print axioms ErrLogReturn.Writer.alloc_of_isAlloc

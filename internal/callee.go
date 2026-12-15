@@ -164,14 +164,41 @@ func (c *checker) calleeSummary(cl callee) *summary {
 	if !c.pass.ImportObjectFact(cl.obj, &f) {
 		return nil
 	}
-	return &summary{flows: f.FlowsTo, logs: f.Logs, writes: f.Writes, must: f.Must, fields: f.FieldFlows}
+	must := slices.Clone(f.FlowsTo)
+	for i := range min(len(must), len(f.SomeFlowsTo)) {
+		must[i] &^= f.SomeFlowsTo[i]
+	}
+	return &summary{flows: f.FlowsTo, mustFlows: must, logs: f.Logs, writes: f.Writes, must: f.Must, fields: f.FieldFlows}
 }
 
+// calleeRead is how a trace reads a call result.
+type calleeRead int
+
+const (
+	// calleeMay reads the callee's flows.
+	//
+	//declscope:shared
+	calleeMay calleeRead = iota
+	// calleeMust reads its mustFlows, and those of a function whose
+	// cluster is not done as carrying nothing.
+	//
+	//declscope:shared
+	calleeMust
+	// calleeMustOpen reads its mustFlows as they stand, as summaryReturns
+	// does to narrow them.
+	//
+	//declscope:shared
+	calleeMustOpen
+)
+
 // calleeFlows lists the inputs of a call that result idx may carry as a
-// whole, and the memory below inputs that it is made from.
+// whole, and the memory below inputs that it is made from. Read as a must
+// trace reads it, the inputs are those the callee carries on every return
+// that is not the nil constant (mustFlows). A builtin, a known carrier and a
+// callee nothing is known about answer alike in every mode.
 //
 //declscope:shared
-func (c *checker) calleeFlows(call *ssa.Call, idx int) ([]ssa.Value, []store.Written) {
+func (c *checker) calleeFlows(call *ssa.Call, idx int, mode calleeRead) ([]ssa.Value, []store.Written) {
 	cl := resolveCallee(call.Common())
 	if cl.builtin != nil {
 		switch cl.builtin.Name() {
@@ -194,15 +221,20 @@ func (c *checker) calleeFlows(call *ssa.Call, idx int) ([]ssa.Value, []store.Wri
 	// them before its logs: a call back into one being summarized reads
 	// them in full.
 	var s *summary
+	var table []uint64
 	if cl.fn != nil && cl.fn.Blocks != nil {
 		s = c.summaryFlows(cl.fn)
-	} else {
-		s = c.calleeSummary(cl)
+		table = c.summaryMustFlows(cl.fn, mode == calleeMustOpen)
+	} else if s = c.calleeSummary(cl); s != nil {
+		table = s.mustFlows
 	}
 	if s != nil {
+		if mode == calleeMay {
+			table = s.flows
+		}
 		var whole []ssa.Value
 		for i, in := range cl.inputs {
-			if i < len(s.flows) && idx < 64 && s.flows[i]&(1<<idx) != 0 {
+			if i < len(table) && idx < 64 && table[i]&(1<<idx) != 0 {
 				whole = append(whole, in)
 			}
 		}

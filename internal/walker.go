@@ -48,7 +48,8 @@ type walkerBook struct {
 // variables reached, which is what a summary is built from; there every edge
 // of a φ-node counts, since a result carries whatever it may be. Collecting
 // the inputs a logged value must carry, a φ-node, or memory that one of
-// several writes may have filled, counts only for what every edge carries.
+// several writes may have filled, counts only for what every edge carries,
+// and a call result only for what the callee carries on every return.
 type walker struct {
 	c   *checker
 	idx *store.Index
@@ -90,6 +91,9 @@ type walkerMust struct {
 	// steps counts the edges met. Past walkerMaxMeets the trace gives up,
 	// and the logged value carries nothing.
 	steps int
+	// provisional reads the mustFlows of a function whose cluster is not
+	// done as they stand (calleeMustOpen).
+	provisional bool
 }
 
 // walkerMaxMeets bounds the edges one must-analysis meets. A result that
@@ -151,13 +155,14 @@ func (c *checker) walkerInputs(fn *ssa.Function, vs []ssa.Value, at ssa.Instruct
 // walkerMustInputs traces vs, as read by instruction at in fn, and returns the
 // inputs of fn that they carry on every path. A φ-node, or memory that one of
 // several writes may have filled, carries an input only when each edge or
-// write does. Memory that a call or the zero value may have filled carries
-// nothing.
+// write does. A call result carries what the callee carries on every return
+// (mustFlows). Memory that a call or the zero value may have filled carries
+// nothing. provisional is walkerMust's.
 //
 //declscope:shared
-func (c *checker) walkerMustInputs(fn *ssa.Function, vs []ssa.Value, at ssa.Instruction) map[ssa.Value]bool {
+func (c *checker) walkerMustInputs(fn *ssa.Function, vs []ssa.Value, at ssa.Instruction, provisional bool) map[ssa.Value]bool {
 	w := c.newWalker(fn, nil, nil, false)
-	w.must = &walkerMust{open: make(map[walkerSeen]bool), done: make(map[walkerSeen]map[ssa.Value]bool)}
+	w.must = &walkerMust{open: make(map[walkerSeen]bool), done: make(map[walkerSeen]map[ssa.Value]bool), provisional: provisional}
 	w.trace(vs, at)
 	if w.must.steps > walkerMaxMeets {
 		return nil
@@ -513,7 +518,14 @@ func (w *walker) call(call *ssa.Call, idx int) {
 	if ssa.Value(call) == w.leaf {
 		return
 	}
-	whole, fields := w.c.calleeFlows(call, idx)
+	mode := calleeMay
+	if w.must != nil {
+		mode = calleeMust
+		if w.must.provisional {
+			mode = calleeMustOpen
+		}
+	}
+	whole, fields := w.c.calleeFlows(call, idx, mode)
 	for _, in := range whole {
 		w.value(in, call)
 	}

@@ -22,9 +22,22 @@ Two worlds state rules that are not that one:
 
 * `inPlace_miss` (#65): the rule that fills `flows` while a call back into the same function reads
   it, which the analyzer had, stores a table that need not be closed, and misses a flow.
-* `pick_unsound` (#62): the rule for `logs` reads a logged call result through `flows`, a may-flow
-  inside a must rule, and says a helper logs an input that a run does not log. `carriesSoundB`
-  fails there, which is why `logs_sound` assumes it.
+* `pick_unsound` (#62): the rule for `logs` that reads a logged call result through `flows`, a
+  may-flow inside a must rule, which the analyzer had (`mayResultLogs`), says a helper logs an
+  input that a run does not log. The analyzer reads it through `mustFlowsAll`, the inputs the
+  callee returns on every return that is not nil, and says the helper logs neither.
+* `opaqueNilWrap_logs` (#62): the rule for `mustFlows` that let a return of nil off only on the nil
+  edge of the input (`summaryNilEdge`), which the analyzer had, says a wrapper whose nil test the
+  rule cannot read, such as `errors.Is(err, nil)`, carries nothing. The analyzer reads a return of
+  nil as asking nothing (`Sys.GMust_iff`), wherever it is.
+
+Four worlds show what that reading keeps: `wrap_logs` (a wrapper returns its input), `nilWrap_logs`
+and `opaqueNilWrap_logs` (a wrapper returns nil for nil, and that return does not count against it)
+and `deepWrap_logs` (a wrapper that calls itself, which the greatest table keeps). In each the run
+logs the input
+(`LoggedR`), and `carriesSoundB` fails, since `Prog.Logged` reads a call result as a fresh error:
+`logs_sound` is stated over `Prog.Logged`, and a statement over `LoggedR`, which would drop that
+hypothesis, is not proved here.
 
 As in `Sys.lean`, the functions have no cycle in their own blocks. A call result is one error per
 run (`res` names it by value), which holds since no block runs twice.
@@ -355,18 +368,23 @@ theorem logPick_value {id : Ident}
     subst hb
     exact absurd (by decide) hc
 
-/-- **Reading a logged call result through `flows` is wrong (#62).** The analyzer's rule says
-`logPick` logs both of its inputs, since `pick` may return either. On the run of `logPick` where
-`pick` returns `a`, which `pick` has a run for, the error logged is `a`, and `b` is not logged, so a
-caller that returns `b` is reported for an error it never logged. `carriesSoundB` fails for this
-world, which is what `logs_sound` assumes. -/
+/-- **Reading a logged call result through `flows` is wrong (#62).** The rule that does
+(`mayResultLogs`) says `logPick` logs both of its inputs, since `pick` may return either. On the run
+of `logPick` where `pick` returns `a`, which `pick` has a run for, the error logged is `a`, and `b`
+is not logged, so a caller that returns `b` would be reported for an error it never logged. The
+analyzer reads the result through `mustFlowsAll`, which `pick` has for neither input, and says
+`logPick` logs neither. `carriesSoundB` holds for this world, so `analyze_sound` applies. -/
 theorem pick_unsound :
-    pickWorld.wfB = true ∧ pickWorld.analyzeAll.logs 1 0 = true ∧
-    pickWorld.analyzeAll.logs 1 1 = true ∧ pickWorld.carriesSoundB = false ∧
+    pickWorld.wfB = true ∧ pickWorld.mayResultLogs pickWorld.analyzeAll.logs 1 0 = true ∧
+    pickWorld.mayResultLogs pickWorld.analyzeAll.logs 1 1 = true ∧
+    pickWorld.mustFlowsAll 0 0 = false ∧ pickWorld.mustFlowsAll 0 1 = false ∧
+    pickWorld.analyzeAll.logs 1 0 = false ∧ pickWorld.analyzeAll.logs 1 1 = false ∧
+    pickWorld.carriesSoundB = true ∧
     logPickF.prog.DoneS 1 [0] ∧ pickWorld.RealFlowD 0 0 0 ∧
     logPickF.prog.LoggedR (pickWorld.RealFlowD 0) pickRes [0] 1 ∧
     ¬ logPickF.prog.LoggedR (pickWorld.RealFlowD 0) pickRes [0] 2 := by
-  refine ⟨pickWorld_wf, by decide, by decide, by decide,
+  refine ⟨pickWorld_wf, by decide, by decide, by decide, by decide, by decide, by decide,
+    by decide,
     ⟨Trail.entry, ⟨0, logPickBlock, none, rfl, rfl, rfl⟩, fun h => absurd h (by decide)⟩,
     pick_flows_a, ?_, ?_⟩
   · refine ⟨[0], 0, logPickBlock, 3, List.suffix_refl _, rfl, rfl, by decide, ?_⟩
@@ -385,5 +403,117 @@ theorem pick_unsound :
       have := logPick_value hv
       simp at this
     · simp at hq
+
+/-- `func wrap(a error) error { return a }` -/
+def wrapF : Fn where
+  prog := { blocks := [ { phis := [], body := [.call 1], term := .ret (some 1) } ] }
+  inputs := [1]
+  asks := []
+
+def logWrapBlock : Block :=
+  { phis := [], body := [.call 1, .callFn 0 [1] (some 2), .log 2], term := .ret none }
+
+/-- `func logWrap(a error) { sink(wrap(a)) }` -/
+def logWrapF : Fn where
+  prog := { blocks := [logWrapBlock] }
+  inputs := [1]
+  asks := [0]
+
+def wrapWorld : Sys := [wrapF, logWrapF]
+
+/-- What `wrap` returned, on the run of `logWrap` below: its input. -/
+def wrapRes (x : ValId) : Option Nat := if x == 2 then some 0 else none
+
+/-- The run of `wrap`, which returns its input. -/
+theorem wrap_flows : wrapWorld.RealFlowD 0 0 0 :=
+  ⟨wrapF, 1, [0], 1, fun _ => none, rfl, rfl, Trail.entry, rfl,
+    .fresh (blk := { phis := [], body := [.call 1], term := .ret (some 1) }) rfl (by decide) rfl⟩
+
+/-- **A logged call result counts where the callee returns the input on every return.** `wrap`
+returns `a` on its one return, so `mustFlowsAll` has it, and the analyzer says `logWrap` logs `a`.
+The run of `logWrap` logs it, with the call result read as what `wrap` returned (`LoggedR`).
+`carriesSoundB` fails here, since `carries` reads the call result as a fresh error. -/
+theorem wrap_logs :
+    wrapWorld.wfB = true ∧ wrapWorld.mustFlowsAll 0 0 = true ∧
+    wrapWorld.analyzeAll.logs 1 0 = true ∧ wrapWorld.carriesSoundB = false ∧
+    logWrapF.prog.LoggedR (wrapWorld.RealFlowD 0) wrapRes [0] 1 := by
+  refine ⟨by decide, by decide, by decide, by decide, ?_⟩
+  refine ⟨[0], 0, logWrapBlock, 2, List.suffix_refl _, rfl, rfl, by decide, ?_⟩
+  refine .result (h := 0) (args := [1]) (k := 0) (a := 1) rfl (by decide) rfl wrap_flows rfl ?_
+  exact .fresh rfl (by decide) rfl
+
+/-- `func nilWrap(a error) error { if a == nil { return nil }; return a }`: the return under the
+nil test returns no input. -/
+def nilWrapF : Fn where
+  prog := { blocks := [
+    { phis := [], body := [.call 1], term := .branch 1 2, cond := .nilTest 1 true },
+    { phis := [], body := [], term := .ret none },
+    { phis := [], body := [], term := .ret (some 1) } ] }
+  inputs := [1]
+  asks := []
+
+def nilWrapWorld : Sys := [nilWrapF, logWrapF]
+
+/-- **A return of nil does not count against carrying the input.** `nilWrap` returns `a` on every
+return that is not nil, so `mustFlowsAll` has it, and the analyzer says `logWrap` logs `a`, as for
+`wrap`. A rule that counted the return of nil as one that does not carry `a` would say `nilWrap`
+carries nothing, and lose every wrapper of the form `if err == nil { return nil }`. -/
+theorem nilWrap_logs :
+    nilWrapWorld.wfB = true ∧ nilWrapWorld.flowsAll 0 0 = true ∧
+    nilWrapWorld.mustFlowsAll 0 0 = true ∧ nilWrapWorld.analyzeAll.logs 1 0 = true ∧
+    (nilWrapF.prog.returnBlocks.all fun r =>
+      (nilWrapF.prog.returns [r]).any (nilWrapF.prog.carriesCall nilWrapWorld.mustFlowsAll 1 (nilWrapF.prog.allDefs.length + 1))) =
+      false := by
+  decide
+
+/-- `func opaqueNilWrap(a error) error { if errors.Is(a, nil) { return nil }; return a }`: the
+branch is a condition the rule does not read. The model has no nil operand of a φ-node, so this is
+also `func wrapOut(a error) (out error) { if a != nil { out = a }; return }` with its one return
+copied into each predecessor of the φ-node that the return reads, as the analyzer reads that
+φ-node's nil operand (`summaryCarries`). -/
+def opaqueNilWrapF : Fn where
+  prog := { blocks := [
+    { phis := [], body := [.call 1], term := .branch 1 2 },
+    { phis := [], body := [], term := .ret none },
+    { phis := [], body := [], term := .ret (some 1) } ] }
+  inputs := [1]
+  asks := []
+
+def opaqueNilWrapWorld : Sys := [opaqueNilWrapF, logWrapF]
+
+/-- **A return of nil counts nowhere, not only on the nil edge (#62).** `opaqueNilWrap` returns `a`
+on every return that is not nil, so `mustFlowsAll` has it, and the analyzer says `logWrap` logs
+`a`. The rule that let the return of nil off only where the input is known to be nil, on its nil
+edge (`GMustGuard`), says `opaqueNilWrap` leaves `a` out there, since no edge into that return is a
+nil edge, and loses the log: a caller that hands `logWrap` an error and returns it was not
+reported. -/
+theorem opaqueNilWrap_logs :
+    opaqueNilWrapWorld.wfB = true ∧ opaqueNilWrapWorld.mustFlowsAll 0 0 = true ∧
+    opaqueNilWrapWorld.analyzeAll.logs 1 0 = true ∧
+    opaqueNilWrapWorld.mustFlowsGuard 0 0 = false ∧ opaqueNilWrapWorld.guardLogs.get 1 0 = false := by
+  decide
+
+/-- `func deepWrap(a error) error { if c() { return a }; return deepWrap(a) }` -/
+def deepWrapF : Fn where
+  prog := { blocks := [
+    { phis := [], body := [.call 1], term := .branch 1 2 },
+    { phis := [], body := [], term := .ret (some 1) },
+    { phis := [], body := [.callFn 0 [1] (some 2)], term := .ret (some 2) } ] }
+  inputs := [1]
+  asks := [0]
+
+def deepWrapWorld : Sys := [deepWrapF, logWrapF]
+
+/-- **A wrapper that calls itself keeps what it carries.** Each return of `deepWrap` returns `a`,
+itself or through the call of itself, so the greatest table that the rule keeps has it, and the
+analyzer says `logWrap` logs `a`. The least table, from "carries nothing", reads the call of itself
+as carrying nothing and loses it, which is why `summaryFlows` narrows `mustFlows` from every
+result. -/
+theorem deepWrap_logs :
+    deepWrapWorld.wfB = true ∧ deepWrapWorld.mustFlowsAll 0 0 = true ∧
+    deepWrapWorld.analyzeAll.logs 1 0 = true ∧
+    (Table.iter (deepWrapWorld.stepBy deepWrapWorld.GMust) (deepWrapWorld.inputCount + 1)
+      (deepWrapWorld.fill false)).get 0 0 = false := by
+  decide
 
 end ErrLogReturn

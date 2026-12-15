@@ -21,10 +21,12 @@ The input of a function is a call of its entry block, as in `MustLog.lean`, and 
 here have no cycle in their own blocks (`Prog.Forward`). A call hands a value of the caller to
 the input of the callee. Its result, when the call has one, may be an input of the callee that the
 callee returns: the summary's `flows` says which (`flowsFrom`, `Sys.flowsAll`), and `Flows.lean`
-proves that rule. The analyzer reads a logged call result through `flows` too (`carriesCall`), a
-may-flow inside the must rule for `logs`, so `logs_sound` holds where that reading agrees with the
-one that follows no call result (`carriesSoundB`), and `Flows.lean` has the world where it does not
-(#62).
+proves that rule. The analyzer reads a logged call result through `mustFlows`, the inputs that the
+callee returns on every return that is not nil (`carriesCall`, `Sys.mustFlowsAll`).
+`Prog.Logged` reads a call result as a fresh error, so `logs_sound` holds where the analyzer's
+reading counts no more than the one that follows no call result (`carriesSoundB`). Reading a logged
+call result through `flows`, a may-flow inside a must rule, is the counterexample `pick_unsound` in
+`Flows.lean` (#62).
 -/
 
 namespace ErrLogReturn
@@ -101,9 +103,9 @@ def Prog.flowsFrom (P : Prog) (v : Nat → Nat → Bool) (p : ValId) : Nat → V
         (List.range args.length).any fun k => v h k && argCarries (P.flowsFrom v p n) args k
 
 /-- `carries`, with the result of a call `h(args)` read as the analyzer's must walk reads it
-(`walkerMustInputs`, which reaches `walker.call`): it carries `p` when an argument `k` does that the
-view `v` of the callees' `flows` says may reach the result. That is a may-flow inside a must rule
-(#62). -/
+(`walkerMustInputs`, which reaches `walker.call` and `calleeFlows`): it carries `p` when an argument
+`k` does that the view `v` says the callee returns. The analyzer's view is `mustFlowsAll`; with
+`flowsAll`, a may-flow, it is the rule of `pick_unsound` (#62). -/
 def Prog.carriesCall (P : Prog) (v : Nat → Nat → Bool) (p : ValId) : Nat → ValId → Bool
   | 0, _ => false
   | n + 1, x =>
@@ -167,6 +169,35 @@ def Sys.flowsFixB (S : Sys) : Bool :=
     (List.range ((S[g]?.map fun fn => fn.inputs.length).getD 0)).all fun j =>
       !S.G S.flowsAll g j || S.flowsAll g j
 
+/-- The rule for `mustFlows[j]` of function `g` (`summaryReturns`), reading the callees' from `v`:
+every return that hands back a value hands back input `j`, read as a logged value is read
+(`carriesCall`). A return of nil (`.ret none`) neither carries the input nor leaves it out
+(`summaryCarries`): a wrapper returns nil for nil, and which path the return is on does not count.
+The model has no nil operand of a φ-node; the analyzer reads one as this return, copied into the
+predecessor of its edge. -/
+def Sys.GMust (S : Sys) (v : Nat → Nat → Bool) (g j : Nat) : Bool :=
+  S.byInput g j fun P p =>
+    P.returnBlocks.all fun r => (P.returns [r]).all (P.carriesCall v p (P.allDefs.length + 1))
+
+/-- **A nil return never removes a must-flow.** The rule for `mustFlows` holds exactly when every
+return that hands back a value carries the input: a return of nil, wherever it is, asks nothing. -/
+theorem Sys.GMust_iff {S : Sys} {v : Nat → Nat → Bool} {g j : Nat} {fn : Fn} {p : ValId}
+    (hg : S[g]? = some fn) (hj : fn.inputs[j]? = some p) :
+    S.GMust v g j = true ↔ ∀ r ∈ fn.prog.returnBlocks, ∀ w, fn.prog.returns [r] = some w →
+      fn.prog.carriesCall v p (fn.prog.allDefs.length + 1) w = true := by
+  unfold Sys.GMust Sys.byInput
+  rw [hg]
+  simp only [hj, List.all_eq_true]
+  refine forall_congr' fun r => forall_congr' fun _ => ?_
+  cases fn.prog.returns [r] <;> simp
+
+/-- The `mustFlows` of the system: the greatest table that the rule keeps, found by repeating it
+from a table where every input is carried, as `summaryFlows` narrows it, so that a recursive
+wrapper keeps what it carries. Like the analyzer, it keeps only what `flowsAll` has too: a function
+with no return carries nothing. -/
+def Sys.mustFlowsAll (S : Sys) (g j : Nat) : Bool :=
+  S.flowsAll g j && (Table.iter (S.stepBy S.GMust) (S.inputCount + 1) (S.fill true)).get g j
+
 /-! ## The rule
 
 `logsSys` is `logsBy` with a log of an argument that a callee logs counted as a log. -/
@@ -193,9 +224,9 @@ def Prog.logsSys (P : Prog) (self : Nat) (v : Nat → Nat → Bool) (carries : V
     P.returnBlocks.all fun r => P.allPaths nil (P.genSys self v carries) P.n r
 
 /-- What the analyzer reads a value of function `fn` as carrying of the input `p`: `carriesCall`,
-with the callees' `flows` from `flowsAll`. -/
+with what the callees return on every return from `mustFlowsAll`. -/
 def Sys.carriesOf (S : Sys) (P : Prog) (p : ValId) : ValId → Bool :=
-  P.carriesCall S.flowsAll p (P.allDefs.length + 1)
+  P.carriesCall S.mustFlowsAll p (P.allDefs.length + 1)
 
 /-- The rule for input `j` of function `g`, reading what the callees log from `v`. -/
 def Sys.F (S : Sys) (v : Nat → Nat → Bool) (g j : Nat) : Bool :=
@@ -277,58 +308,60 @@ theorem Sys.F_valid (S : Sys) {v : Nat → Nat → Bool} {g j : Nat} (h : S.F v 
     | none => simp [hj] at h
     | some p => exact ⟨fn, p, rfl, hj⟩
 
-/-- The analyzer's reading of what a value carries agrees with the reading that follows no call
-result (`carries`), on every value that a log call or a call reads, for every input. Where it holds,
-the rule is sound (`logs_sound`). Where it does not, a logged call result counts for every input
-that the call may return, and `Flows.lean` has the false report that gives (`pick_unsound`, #62). -/
+/-- The analyzer's reading of what a value carries counts no more than the reading that follows no
+call result (`carries`), on every value that a log call or a call reads, for every input. Where it
+holds, the rule is sound (`logs_sound`). It fails where a log reads the result of a call that
+returns the input on every return: the analyzer counts that log (`wrap_logs` in `Flows.lean`), and
+`Prog.Logged`, which reads a call result as a fresh error, does not. -/
 def Sys.carriesSoundB (S : Sys) : Bool :=
   S.all fun fn => fn.inputs.all fun p => fn.prog.blocks.all fun blk => blk.body.all fun i =>
-    i.reads.all fun a => S.carriesOf fn.prog p a == fn.prog.carries p (fn.prog.n + 1) a
+    i.reads.all fun a => !S.carriesOf fn.prog p a || fn.prog.carries p (fn.prog.n + 1) a
 
-theorem argCarries_congr {c c' : ValId → Bool} {args : List ValId} (h : ∀ a ∈ args, c a = c' a)
-    (k : Nat) : argCarries c args k = argCarries c' args k := by
+theorem argCarries_le {c c' : ValId → Bool} {args : List ValId}
+    (h : ∀ a ∈ args, c a = true → c' a = true) (k : Nat) :
+    argCarries c args k = true → argCarries c' args k = true := by
   unfold argCarries
   cases ha : args[k]? with
-  | none => rfl
+  | none => simp
   | some a => exact h a (List.mem_of_getElem? ha)
 
-/-- `genSys` reads `carries` only on what a log call or a call reads. -/
-theorem genSys_congr {self : Nat} {v : Nat → Nat → Bool} {c c' : ValId → Bool} (b : BlockId)
-    (h : ∀ blk, P.block? b = some blk → ∀ i ∈ blk.body, ∀ a ∈ i.reads, c a = c' a) :
-    P.genSys self v c b = P.genSys self v c' b := by
+/-- `genSys` reads `carries` only on what a log call or a call reads, and counts more where it
+carries more. -/
+theorem genSys_le {self : Nat} {v : Nat → Nat → Bool} {c c' : ValId → Bool} (b : BlockId)
+    (h : ∀ blk, P.block? b = some blk → ∀ i ∈ blk.body, ∀ a ∈ i.reads, c a = true → c' a = true) :
+    P.genSys self v c b = true → P.genSys self v c' b = true := by
   unfold Prog.genSys
   cases hb : P.block? b with
-  | none => rfl
+  | none => simp
   | some blk =>
     have hi := h blk hb
-    simp only
-    rw [Bool.eq_iff_iff, List.any_eq_true, List.any_eq_true]
-    constructor <;> rintro ⟨i, him, hg⟩ <;> refine ⟨i, him, ?_⟩ <;> have hr := hi i him <;>
-      cases i with
-      | call d => exact hg
-      | log a =>
-        have := hr a (by simp [Instr.reads])
-        simp only at hg ⊢
-        first | rwa [← this] | rwa [this]
-      | callSelf a =>
-        have := hr a (by simp [Instr.reads])
-        simp only at hg ⊢
-        first | rwa [← this] | rwa [this]
-      | callFn g args dst =>
-        have hc := argCarries_congr (c := c) (c' := c') (args := args) (fun a ha => hr a ha)
-        simp only at hg ⊢
-        first | simpa only [hc] using hg | simpa only [← hc] using hg
+    simp only [List.any_eq_true]
+    rintro ⟨i, him, hg⟩
+    refine ⟨i, him, ?_⟩
+    have hr := hi i him
+    cases i with
+    | call d => exact hg
+    | log a => exact hr a (by simp [Instr.reads]) hg
+    | callSelf a =>
+      simp only [Bool.and_eq_true] at hg ⊢
+      exact ⟨hg.1, hr a (by simp [Instr.reads]) hg.2⟩
+    | callFn g args dst =>
+      simp only [List.any_eq_true, Bool.and_eq_true] at hg ⊢
+      obtain ⟨k, hk, h1, h2⟩ := hg
+      exact ⟨k, hk, h1, argCarries_le (fun a ha => hr a ha) k h2⟩
 
-/-- Where `carriesSoundB` holds, the rule reads every log call and call as `carries` does. -/
+/-- Where `carriesSoundB` holds, what the rule accepts reading the analyzer's `carriesOf`, it
+accepts reading `carries`. -/
 theorem Sys.F_carries {S : Sys} (hcs : S.carriesSoundB = true) {v : Nat → Nat → Bool} {g j : Nat}
     {fn : Fn} {p : ValId} (hg : S[g]? = some fn) (hj : fn.inputs[j]? = some p) :
-    S.F v g j = fn.prog.logsSys g v (fn.prog.carries p (fn.prog.n + 1)) (fn.prog.nilEdge p) := by
+    S.F v g j = true →
+      fn.prog.logsSys g v (fn.prog.carries p (fn.prog.n + 1)) (fn.prog.nilEdge p) = true := by
   unfold Sys.F
   rw [hg]
   simp only [hj]
-  have hgen : fn.prog.genSys g v (S.carriesOf fn.prog p) =
-      fn.prog.genSys g v (fn.prog.carries p (fn.prog.n + 1)) :=
-    funext fun b => genSys_congr b fun blk hb i hi a ha => by
+  have hgen : ∀ b, fn.prog.genSys g v (S.carriesOf fn.prog p) b = true →
+      fn.prog.genSys g v (fn.prog.carries p (fn.prog.n + 1)) b = true :=
+    fun b => genSys_le b fun blk hb i hi a ha => by
       have hblk : blk ∈ fn.prog.blocks := by
         unfold Prog.block? at hb
         exact List.mem_of_getElem? hb
@@ -337,8 +370,10 @@ theorem Sys.F_carries {S : Sys} (hcs : S.carriesSoundB = true) {v : Nat → Nat 
       have h3 := List.all_eq_true.mp h2 blk hblk
       have h4 := List.all_eq_true.mp h3 i hi
       have h5 := List.all_eq_true.mp h4 a ha
-      simpa using h5
-  simp only [Prog.logsSys, hgen]
+      intro hc
+      simpa [hc] using h5
+  simp only [Prog.logsSys, Bool.and_eq_true, List.all_eq_true]
+  exact fun h => ⟨h.1, fun r hr => allPaths_mono hgen _ _ (h.2 r hr)⟩
 
 /-- The run `τ` of the function `self` handed `p` to a call whose callee `summ` says logs the
 argument: the call is in a block that `τ` entered, and the argument is the input `p` there. -/
@@ -534,7 +569,7 @@ theorem Sys.logs_sound (S : Sys) (hwf : S.WF) (hcs : S.carriesSoundB = true)
   | zero =>
     intro g j fn p hg hj hs τ ⟨hτ, ⟨r, blk, x, hr, hb, ht⟩, hcalls⟩ hnil
     have hF := hpost g j hs
-    rw [S.F_carries hcs hg hj] at hF
+    replace hF := S.F_carries hcs hg hj hF
     obtain ⟨hw, hfw⟩ := hwf.prog g fn hg
     rcases logsSys_paths hw hfw (hwf.input g fn j p hg hj) hF hτ hnil hr ⟨blk, x, hb, ht⟩ with
       hl | ⟨ρ, q, blk', i, h, args, k, a, hsuf, hq, hb', hi, hc, -⟩
@@ -547,7 +582,7 @@ theorem Sys.logs_sound (S : Sys) (hwf : S.WF) (hcs : S.carriesSoundB = true)
   | succ d ih =>
     intro g j fn p hg hj hs τ ⟨hτ, ⟨r, blk, x, hr, hb, ht⟩, _⟩ hnil
     have hF := hpost g j hs
-    rw [S.F_carries hcs hg hj] at hF
+    replace hF := S.F_carries hcs hg hj hF
     obtain ⟨hw, hfw⟩ := hwf.prog g fn hg
     rcases logsSys_paths hw hfw (hwf.input g fn j p hg hj) hF hτ hnil hr ⟨blk, x, hb, ht⟩ with
       hl | ⟨ρ, q, blk', i, h, args, k, a, hsuf, hq, hb', hi, hc, ha, hk, hv⟩
@@ -840,12 +875,44 @@ def Sys.mayLogs (S : Sys) (v : Nat → Nat → Bool) (g j : Nat) : Bool :=
 
 /-- `flows` with a merge read as the must rule reads it: an input reaches a φ-node only when it
 reaches every edge. -/
-def Sys.mustFlows (S : Sys) (v : Nat → Nat → Bool) (g j : Nat) : Bool :=
+def Sys.mergeAllFlows (S : Sys) (v : Nat → Nat → Bool) (g j : Nat) : Bool :=
   S.byInput g j fun P p => P.retAny (P.carriesCall v p (P.allDefs.length + 1))
 
 /-- With a call result read as carrying nothing: `carries`, the reading of `logs_sound`. -/
 def Sys.noResultLogs (S : Sys) (v : Nat → Nat → Bool) (g j : Nat) : Bool :=
   S.byInput g j fun P p => P.logsSys g v (P.carries p (P.n + 1)) (P.nilEdge p)
+
+/-- The rule for `mustFlows` that lets a return of nil off only where it is reached through the
+nil edge of the input (`summaryNilEdge`), which the analyzer had (`opaqueNilWrap_logs`, #62). -/
+def Sys.GMustGuard (S : Sys) (v : Nat → Nat → Bool) (g j : Nat) : Bool :=
+  S.byInput g j fun P p =>
+    P.returnBlocks.all fun r =>
+      (P.returns [r]).any (P.carriesCall v p (P.allDefs.length + 1)) ||
+        P.allPaths (P.nilEdge p) (fun _ => false) P.n r
+
+/-- `mustFlowsAll` by `GMustGuard`. -/
+def Sys.mustFlowsGuard (S : Sys) (g j : Nat) : Bool :=
+  S.flowsAll g j && (Table.iter (S.stepBy S.GMustGuard) (S.inputCount + 1) (S.fill true)).get g j
+
+/-- The summary with a logged call result read through `mustFlowsGuard`, as the greatest table
+that the rule keeps, found from "everything is logged". A run hands each input a new error, so it
+never takes the nil edge of one, and a return of nil that a run takes elsewhere returns no input:
+where the analyzer says a helper logs an input and a run does not, the oracle tells this reading
+apart from a wrong one by whether it says the helper logs it too. The tables it reads are found
+once. -/
+def Sys.guardLogs (S : Sys) : Table :=
+  let flows := Table.iter (S.stepBy S.G) (S.inputCount + 1) (S.fill false)
+  let guard := Table.iter (S.stepBy S.GMustGuard) (S.inputCount + 1) (S.fill true)
+  let must : Nat → Nat → Bool := fun h k => flows.get h k && guard.get h k
+  Table.iter (S.stepBy fun v g j => S.byInput g j fun P p =>
+      P.logsSys g v (P.carriesCall must p (P.allDefs.length + 1)) (P.nilEdge p))
+    (S.inputCount + 1) (S.fill true)
+
+/-- With a logged call result read through the callees' `flows`, a may-flow, which the analyzer
+had (`pick_unsound`, #62). -/
+def Sys.mayResultLogs (S : Sys) (v : Nat → Nat → Bool) (g j : Nat) : Bool :=
+  S.byInput g j fun P p =>
+    P.logsSys g v (P.carriesCall S.flowsAll p (P.allDefs.length + 1)) (P.nilEdge p)
 
 /-- The summary that assumes what it builds: the greatest summary that the rule accepts when it
 reads that summary, found by repeating the rule from "everything is logged" as often as there

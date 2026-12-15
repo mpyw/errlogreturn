@@ -13,7 +13,9 @@ decides) and what each rejected rule would say. `reversed` is the summary when t
 in the other order, and `optFix` says that the assumed summary `opt` is one that the rule accepts.
 `flows` says, for each input, whether it may reach the result (`Sys.flowsAll`), and what two other
 rules would say; `flowsFix` says that `flowsAll` is closed under the rule, which `flowsAll_sound`
-needs, and `carriesSound` that no log reads a call result that the must rule counts (#62).
+needs. `nilGuard` is the summary that lets a return of nil off only on the nil edge of the input
+(`Sys.guardLogs`), which the oracle reads to tell a log that rests on a return of nil from a wrong
+one.
 
 `writes` takes the `funcs` of a system of writers, each a `body` of memory instructions, its
 `inputs` and which of them are `ifaces`. It answers, for each input of each, the paths that the
@@ -192,6 +194,7 @@ def sys (j : Json) : Except String Json := do
     return Json.mkObj [("wellFormed", toJson false), ("why", toJson s!"function {i}: {why}")]
   | none =>
     let view := S.analyzeAll.logs
+    let guard := S.guardLogs
     let reversed := (S.analyze (List.range S.length).reverse).logs
     let opt := S.opt
     let inputs := fun g => List.range ((S[g]?.map (·.inputs.length)).getD 0)
@@ -199,13 +202,12 @@ def sys (j : Json) : Except String Json := do
       ("wellFormed", toJson true),
       ("optFix", toJson S.optFixB),
       ("flowsFix", toJson S.flowsFixB),
-      ("carriesSound", toJson S.carriesSoundB),
       ("funcs", toJson ((List.range S.length).map fun g =>
         Json.mkObj [
         ("flows", toJson ((inputs g).map fun k =>
           Json.mkObj [
             ("may", toJson (S.flowsAll g k)),
-            ("mustMerge", toJson (S.mustFlows S.flowsAll g k)),
+            ("mustMerge", toJson (S.mergeAllFlows S.flowsAll g k)),
             ("noCalls", toJson (S.G (fun _ _ => false) g k))])),
         ("logs", toJson ((inputs g).map fun k =>
           Json.mkObj [
@@ -218,7 +220,9 @@ def sys (j : Json) : Except String Json := do
             ("reversed", toJson (reversed g k)),
             ("noCalls", toJson (S.F (fun _ _ => false) g k)),
             ("wrongArg", toJson (S.F (fun h _ => view h 0) g k)),
-            ("noResult", toJson (S.noResultLogs view g k))]))]))]
+            ("noResult", toJson (S.noResultLogs view g k)),
+            ("mayResult", toJson (S.mayResultLogs view g k)),
+            ("nilGuard", toJson (guard.get g k))]))]))]
 
 def parseMInstr (j : Json) : Except String MInstr := do
   let op ← j.getObjValAs? String "op"

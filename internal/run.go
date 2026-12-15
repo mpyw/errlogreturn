@@ -119,6 +119,15 @@ func runExport(c *checker, info *buildssa.SSA) {
 		if slices.Contains(s.must[:n], true) {
 			f.Must = s.must[:n]
 		}
+		// SomeFlowsTo stays nil when every flow is carried on every
+		// return, so a wrapper's fact is as small as before.
+		some := make([]uint64, n)
+		for i := range some {
+			some[i] = s.flows[i] &^ s.mustFlows[i]
+		}
+		if slices.ContainsFunc(some, func(b uint64) bool { return b != 0 }) {
+			f.SomeFlowsTo = some
+		}
 		if f.Sink || f.meaningful() || runGuessWrong(fn, f) {
 			c.pass.ExportObjectFact(obj, f)
 		}

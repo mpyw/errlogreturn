@@ -48,8 +48,16 @@ type summaryRules struct {
 	// argument of a call.
 	WrongArg bool `json:"wrongArg"`
 	// NoResult is the rule that reads a logged call result as carrying nothing (`carries`), which
-	// the analyzer's rule reads by may-flow (`pick_unsound`, #62).
+	// the analyzer's rule reads through what the callee returns on every return (`mustFlowsAll`).
 	NoResult bool `json:"noResult"`
+	// MayResult is the rule that reads a logged call result through the callee's `flows`, a
+	// may-flow, which the analyzer had (`pick_unsound`, #62).
+	MayResult bool `json:"mayResult"`
+	// NilGuard is the rule that lets a return of nil off only on the nil edge of the input, for
+	// what a logged call result carries (`Sys.guardLogs`). A run never takes that edge, so a log
+	// a run refutes where Must says logged and NilGuard does not rests on a return of nil that the
+	// run took, which the analyzer reads as asking nothing (`opaqueNilWrap_logs`, #62).
+	NilGuard bool `json:"nilGuard"`
 }
 
 // summaryFlows is what the model says of whether one input of a helper may reach its result.
@@ -70,12 +78,11 @@ type summaryFunc struct {
 
 // summaryAnswer is the model's answer to a request about one cluster of helpers.
 type summaryAnswer struct {
-	WellFormed   bool          `json:"wellFormed"`
-	Why          string        `json:"why"`
-	OptFix       bool          `json:"optFix"`
-	FlowsFix     bool          `json:"flowsFix"`
-	CarriesSound bool          `json:"carriesSound"`
-	Funcs        []summaryFunc `json:"funcs"`
+	WellFormed bool          `json:"wellFormed"`
+	Why        string        `json:"why"`
+	OptFix     bool          `json:"optFix"`
+	FlowsFix   bool          `json:"flowsFix"`
+	Funcs      []summaryFunc `json:"funcs"`
 }
 
 // summaryHelper is one generated helper with the model's answer for it.
@@ -337,14 +344,16 @@ var summaryFloorMins = map[string]int{
 	"logs of a mutually recursive helper that the summary leaves out": 20,
 	"clusters whose summary depends on the order":                     20,
 	// Call results: a helper that keeps one, both answers of `flows`, a flow that only the
-	// may reading of a φ-node gives, one that only a call result gives (`flows_sound`), and a log
-	// that only the may-flow through a logged call result gives (`pick_unsound`, #62).
-	"helpers that keep the result of a call":    150,
-	"inputs that may reach the result":          600,
-	"inputs that do not reach the result":       1300,
-	"flows through a φ-node":                    300,
-	"flows that only a call result gives":       20,
-	"logs that only a logged call result gives": 5,
+	// may reading of a φ-node gives, one that only a call result gives (`flows_sound`), a log
+	// that only a logged call result gives, which the callee returns on every return
+	// (`wrap_logs`), and one that the may-flow through it adds (`pick_unsound`, #62).
+	"helpers that keep the result of a call":                   150,
+	"inputs that may reach the result":                         600,
+	"inputs that do not reach the result":                      1300,
+	"flows through a φ-node":                                   300,
+	"flows that only a call result gives":                      20,
+	"logs that only a logged call result gives":                1,
+	"logs that the may-flow through a logged call result adds": 5,
 }
 
 // summaryKeepsResult reports whether the program has a call of a helper whose result it uses.
@@ -468,6 +477,9 @@ func (f floorCounts) addSummary(h *summaryHelper, cycle bool) {
 		if r.Must && !r.NoResult {
 			f["logs that only a logged call result gives"]++
 		}
+		if r.MayResult && !r.Must {
+			f["logs that the may-flow through a logged call result adds"]++
+		}
 	}
 }
 
@@ -487,9 +499,12 @@ func (f floorCounts) checkSummary(t *testing.T, helpers, forHelpers int) {
 
 // summaryOracle holds the summary of each helper to its runs, which hand the helper a new error for
 // each input. `logs` is a must field: where the model says a helper logs an input, every run that
-// returns logged it, in the helper or in a helper it called (`Sys.logs_sound`). That theorem
-// assumes `carriesSoundB`, and a cluster where it fails reads a logged call result by may-flow
-// (#62), so a log that a run refutes there is counted, not failed. `flows` is a may field: where a
+// returns logged it, in the helper or in a helper it called (`Sys.logs_sound`, and `wrap_logs`
+// for a logged call result, which `logs_sound` leaves out). The one exception is a log of a call
+// result that a run refutes by a return of nil the callee took, which the analyzer reads as
+// asking nothing (`opaqueNilWrap_logs`, #62): it is counted, not failed, where the summary that
+// lets a return of nil off only on the nil edge says the input is not logged (`NilGuard`).
+// `flows` is a may field: where a
 // run returns an input, the model says the input may reach the result (`Sys.flows_sound`).
 // Neither has a claim that a run must back, so the helpers run at the first budget only.
 func summaryOracle(t *testing.T, sources []genSummarySource, clusters []*summaryCluster) {
@@ -518,7 +533,7 @@ func summaryOracle(t *testing.T, sources []genSummarySource, clusters []*summary
 			helpers++
 			r := reports[h.name]
 			runs += r.Runs
-			wrong := summaryRefutes(h, r, c.answer.CarriesSound, floors)
+			wrong := summaryRefutes(h, r, floors)
 			if len(wrong) > 0 {
 				failed++
 				if failed <= 5 {
@@ -536,8 +551,8 @@ func summaryOracle(t *testing.T, sources []genSummarySource, clusters []*summary
 }
 
 // summaryRefutes lists what the runs of r refute of the model's summary of h, and counts the shapes
-// of h and its runs. carriesSound is the model's `carriesSoundB` for h's cluster.
-func summaryRefutes(h *summaryHelper, r oracleReport, carriesSound bool, floors floorCounts) []string {
+// of h and its runs.
+func summaryRefutes(h *summaryHelper, r oracleReport, floors floorCounts) []string {
 	if r.Cut > 0 {
 		floors["helpers with a run cut"]++
 	}
@@ -551,10 +566,10 @@ func summaryRefutes(h *summaryHelper, r oracleReport, carriesSound bool, floors 
 		switch {
 		case rules.Must && every:
 			floors["inputs the summary logs and every run logs"]++
-		case rules.Must && carriesSound:
-			out = append(out, fmt.Sprintf("input %d: the model says logs, and %d of %d runs do not log it", k, r.Runs-r.Logged[k], r.Runs))
+		case rules.Must && !rules.NilGuard:
+			floors["inputs the summary logs through a return of nil that a run takes"]++
 		case rules.Must:
-			floors["inputs the summary logs that a run does not, where a logged call result is read by may-flow (#62)"]++
+			out = append(out, fmt.Sprintf("input %d: the model says logs, and %d of %d runs do not log it", k, r.Runs-r.Logged[k], r.Runs))
 		case every:
 			floors["inputs every run logs that the summary leaves out"]++
 		}

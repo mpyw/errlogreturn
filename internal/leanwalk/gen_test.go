@@ -260,8 +260,9 @@ func (g *genGen) genFuncOnce() genFunc {
 		f.body = append([]genStmt{g.genCallStmt()}, f.body...)
 	}
 	if g.helper && g.calls() && g.genPick(30) {
-		// A log of a call result that every path makes, so that a callee that may return an input
-		// makes this helper log it, by the may-flow of #62.
+		// A log of a call result that every path makes, so that a callee that returns an input on
+		// every return makes this helper log it (`wrap_logs`), and one that returns it on some
+		// returns does not (`pick_unsound`, #62).
 		call := g.genResultCall()
 		f.body = append([]genStmt{call, {kind: genLog, src: call.dst}}, f.body...)
 	}
@@ -431,8 +432,8 @@ func (g *genGen) genResultCall() genStmt {
 }
 
 // genResultMotif keeps the result of a call, and logs it, returns it, or both: what the summary's
-// `flows` reads (`flows_sound`), and a log of a result, which the summary's `logs` reads by
-// may-flow (`pick_unsound`, #62).
+// `flows` reads (`flows_sound`), and a log of a result, which the summary's `logs` reads through
+// what the callee returns on every return (`wrap_logs`, `pick_unsound`, #62).
 //
 //	v0 = f2(p0, v1)
 //	sink(v0)

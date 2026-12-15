@@ -13,6 +13,12 @@ import (
 type Fact struct {
 	// FlowsTo[i] is a bit set of the results that parameter i may carry into.
 	FlowsTo []uint64
+	// SomeFlowsTo[i] is a bit set of the results in FlowsTo[i] that leave
+	// out parameter i on some return that is not the nil constant, as a
+	// helper that returns one of two errors does. It is nil when it has no
+	// bit, which is the common case: a wrapper carries its error on every
+	// return but `return nil`.
+	SomeFlowsTo []uint64
 	// Logs[i] reports that parameter i is logged on every path that returns.
 	Logs []bool
 	// Must[i] reports that the function assigns the whole of what parameter
@@ -59,7 +65,9 @@ type FactFieldFlow struct {
 func (*Fact) AFact() {}
 
 // String renders the fact the way the tests spell it: "carries p0→r1" for a
-// parameter carried into a result, "logs p0" for a parameter always logged,
+// parameter carried into a result on every return but one of nil,
+// "sometimes carries p0→r1" for one carried into it on some returns only,
+// "logs p0" for a parameter always logged,
 // "writes p0.1" for field 1 of what a parameter points to, which the
 // function may write, "writes p0" for all of it,
 // "sink" for a declared sink, and "carries nothing" for a summary published
@@ -68,7 +76,10 @@ func (f *Fact) String() string {
 	var parts []string
 	for i, b := range f.FlowsTo {
 		for j := range 64 {
-			if b&(1<<j) != 0 {
+			switch {
+			case i < len(f.SomeFlowsTo) && f.SomeFlowsTo[i]&(1<<j) != 0:
+				parts = append(parts, fmt.Sprintf("sometimes carries p%d→r%d", i, j))
+			case b&(1<<j) != 0:
 				parts = append(parts, fmt.Sprintf("carries p%d→r%d", i, j))
 			}
 		}
