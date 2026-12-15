@@ -301,8 +301,13 @@ control "the extractor reads the result of a helper as a fresh error" internal/l
     's/if id, ok := ids\[in\]; ok \{\n(\t+)call\["dst"\] = id\n/if id, ok := ids[in]; ok {\n${1}blk.Body = append(blk.Body, map[string]any{"call": id})\n/' \
     go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
 control "the generator keeps no result of a call" internal/leanwalk/gen_test.go \
-    's/if s\.kind == genCallFn && g\.acyclic \{/if false {/' \
+    's/if s\.kind == genCallFn \{/if false {/' \
     go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+# flows is the least table the rule keeps: a call back into a function whose flows are being
+# found reads them again until they stop changing (summaryFlows, inPlace_miss, #65).
+control "a call back into a function whose flows are being found reads them once" internal/summary.go \
+    's/for changed := true; fr\.low == d && changed; \{/for changed := false; fr.low == d \&\& changed; {/' \
+    go test -count=1 -run '^TestAnalyzer$' .
 control --lean "the Lean model's flows read a φ-node by every edge" proof/Main.lean \
     's/\("may", toJson \(S\.flowsAll g k\)\)/("may", toJson (S.mustFlows S.flowsAll g k))/' \
     go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk

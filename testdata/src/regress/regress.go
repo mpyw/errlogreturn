@@ -2524,3 +2524,59 @@ func deadNoStep(start int) error {
 	return err
 }
 
+// ===== A call back into a function whose flows are being found (#65) =====
+
+func again() bool { return len(os.Args) > 1 }
+
+// flipFirst returns b, or, through the call of itself with the arguments
+// swapped, a. The return that calls itself comes first.
+func flipFirst(a, b error) error { // want flipFirst:"carries p0→r0, carries p1→r0"
+	if again() {
+		return flipFirst(b, a)
+	}
+	return b
+}
+
+// flipLast is flipFirst with its returns in the other order.
+func flipLast(a, b error) error { // want flipLast:"carries p0→r0, carries p1→r0"
+	if again() {
+		return b
+	}
+	return flipLast(b, a)
+}
+
+func callerFlipFirst() error {
+	x := do()
+	y := do()
+	r := flipFirst(x, y)
+	log.Println(r) // want `error is logged here`
+	return x
+}
+
+func callerFlipLast() error {
+	x := do()
+	y := do()
+	r := flipLast(x, y)
+	log.Println(r) // want `error is logged here`
+	return x
+}
+
+// pingA and pingB call each other, and each may return either input.
+func pingA(a, b error) error { // want pingA:"carries p0→r0, carries p1→r0"
+	return pingB(b, a)
+}
+
+func pingB(a, b error) error { // want pingB:"carries p0→r0, carries p1→r0"
+	if again() {
+		return b
+	}
+	return pingA(a, b)
+}
+
+func callerPing() error {
+	x := do()
+	y := do()
+	r := pingA(x, y)
+	log.Println(r) // want `error is logged here`
+	return y
+}

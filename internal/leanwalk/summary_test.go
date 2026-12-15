@@ -98,8 +98,6 @@ type summaryHelper struct {
 type summaryCluster struct {
 	helpers []*summaryHelper
 	answer  summaryAnswer
-	// acyclic says that a helper calls only the helpers before it, and may keep a result.
-	acyclic bool
 }
 
 // TestSummaryAgreesWithLean holds the analyzer's summary of what a helper logs, and of what it may
@@ -233,7 +231,7 @@ func summaryExtract(t *testing.T, p int, src genSummarySource, res *analysistest
 	lines := strings.Split(src.text, "\n")
 	var out []*summaryCluster
 	for _, cl := range src.clusters {
-		c := &summaryCluster{acyclic: cl.acyclic}
+		c := &summaryCluster{}
 		for i := cl.first; i < cl.first+cl.size; i++ {
 			f := src.funcs[i]
 			name := fmt.Sprintf("f%d", i)

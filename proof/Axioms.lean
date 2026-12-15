@@ -61,6 +61,7 @@ import ErrLogReturn
 #print axioms ErrLogReturn.inPlace_flows_a
 #print axioms ErrLogReturn.inPlace_flows_b
 #print axioms ErrLogReturn.inPlace_miss
+#print axioms ErrLogReturn.inPlace_stored_sound
 #print axioms ErrLogReturn.inPlaceLateWorld_wf
 #print axioms ErrLogReturn.inPlaceWorld_wf
 #print axioms ErrLogReturn.Instr.callOf_isCall
