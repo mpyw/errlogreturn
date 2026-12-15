@@ -16,15 +16,60 @@ import (
 // MaxDepth bounds how deep checkKeys and Eval read a condition.
 const MaxDepth = 16
 
+// Path is what a forward walk resolved: the edge each φ-node of a block it
+// entered took, and when it entered each block. A value is read at a point of
+// the path, the number of blocks entered by then: a φ-node of a block entered
+// later is not resolved there, and stands for what it held at the start.
+type Path struct {
+	// Phis holds the operand of each φ-node of an entered block on the edge
+	// the walk took.
+	Phis map[*ssa.Phi]ssa.Value
+	// Depth holds the point at which the walk entered each block, from 1.
+	// The block the walk started in, and every block it has not entered,
+	// are at 0.
+	Depth map[*ssa.BasicBlock]int
+}
+
+// End is the point of the path after its last block.
+const End = math.MaxInt
+
+// Edge resolves x read at the point at: its operand, and the point the
+// operand is read at, which is just before x's block was entered. It is not
+// resolved when the walk had not entered x's block by then.
+func (p *Path) Edge(x *ssa.Phi, at int) (ssa.Value, int, bool) {
+	if p == nil {
+		return nil, 0, false
+	}
+	d, ok := p.Depth[x.Block()]
+	if !ok || d > at {
+		return nil, 0, false
+	}
+	e, ok := p.Phis[x]
+	return e, d - 1, ok
+}
+
+// Ran is the point at which block b last ran, for a read at the point at:
+// where the walk entered it, or the start, for a block the walk has not
+// entered by then.
+func (p *Path) Ran(b *ssa.BasicBlock, at int) int {
+	if p == nil {
+		return at
+	}
+	if d := p.Depth[b]; d <= at {
+		return d
+	}
+	return 0
+}
+
 // Succs lists the successors of b that the path may take: both edges of
 // a branch whose condition is not decided, and only the agreeing one of a
 // branch whose condition is.
-func Succs(b *ssa.BasicBlock, phis map[*ssa.Phi]ssa.Value, known Known) []*ssa.BasicBlock {
+func Succs(b *ssa.BasicBlock, path *Path, known Known) []*ssa.BasicBlock {
 	iff, ok := b.Instrs[len(b.Instrs)-1].(*ssa.If)
 	if !ok {
 		return b.Succs
 	}
-	if v, ok := Eval(iff.Cond, phis, known, 0); ok {
+	if v, ok := Eval(iff.Cond, path, known, 0); ok {
 		if v {
 			return b.Succs[:1]
 		}
@@ -35,7 +80,7 @@ func Succs(b *ssa.BasicBlock, phis map[*ssa.Phi]ssa.Value, known Known) []*ssa.B
 
 // Eval decides a boolean on the path: a constant, a condition a branch
 // on the path decided, a φ-node the path resolved, or the negation of one.
-func Eval(v ssa.Value, phis map[*ssa.Phi]ssa.Value, known Known, depth int) (bool, bool) {
+func Eval(v ssa.Value, path *Path, known Known, depth int) (bool, bool) {
 	if depth > MaxDepth {
 		return false, false
 	}
@@ -63,17 +108,17 @@ func Eval(v ssa.Value, phis map[*ssa.Phi]ssa.Value, known Known, depth int) (boo
 	case *ssa.Phi:
 		// Following the path's resolutions spends no depth: the chain is
 		// as long as the path, and ends at a value that is not one.
-		if e := Resolve(x, phis); e != ssa.Value(x) {
-			return Eval(e, phis, known, depth)
+		if e := Resolve(x, path); e != ssa.Value(x) {
+			return Eval(e, path, known, depth)
 		}
 	case *ssa.UnOp:
 		if x.Op == token.NOT {
-			if b, ok := Eval(x.X, phis, known, depth+1); ok {
+			if b, ok := Eval(x.X, path, known, depth+1); ok {
 				return !b, true
 			}
 		}
 	case *ssa.BinOp:
-		return evalCmp(x, phis, known, depth)
+		return evalCmp(x, path, known, depth)
 	}
 	return false, false
 }
@@ -83,22 +128,22 @@ func Eval(v ssa.Value, phis map[*ssa.Phi]ssa.Value, known Known, depth int) (boo
 // After mode == 1 held, mode == 2 does not. After code < 500 held,
 // code >= 500 does not. After err != nil held on a value, the same test of a
 // φ-node resolved to that value holds too.
-func evalCmp(x *ssa.BinOp, phis map[*ssa.Phi]ssa.Value, known Known, depth int) (bool, bool) {
+func evalCmp(x *ssa.BinOp, path *Path, known Known, depth int) (bool, bool) {
 	v, q, ok := FactOf(x)
 	if !ok {
 		return false, false
 	}
 	if q.eq != nil && q.eq.Kind() == constant.Bool {
-		if b, ok := Eval(v, phis, known, depth+1); ok {
+		if b, ok := Eval(v, path, known, depth+1); ok {
 			return (b == constant.BoolVal(q.eq)) == q.in, true
 		}
 		return false, false
 	}
 	// A φ-node the path resolved to a constant is that constant.
-	if k, ok := Resolve(v, phis).(*ssa.Const); ok {
+	if k, ok := Resolve(v, path).(*ssa.Const); ok {
 		return q.Holds(k)
 	}
-	if op, ok := OperandOf(v, phis); ok && q.eq == nil {
+	if op, ok := OperandOf(v, path); ok && q.eq == nil {
 		if set, ok := known.Facts[op]; ok {
 			if d, ok := set.Decides(q); ok {
 				return d, true
@@ -111,7 +156,7 @@ func evalCmp(x *ssa.BinOp, phis map[*ssa.Phi]ssa.Value, known Known, depth int) 
 			continue
 		}
 		v2, set, ok := FactOf(c)
-		if !ok || !sameOperand(v, v2, phis) {
+		if !ok || !sameOperand(v, v2, path) {
 			continue
 		}
 		if !taken {
@@ -176,10 +221,10 @@ func (k Known) Without(drop func(ssa.Value) bool) Known {
 // decide records that cond is taken, or not. A comparison of an operand with
 // an integer or nil narrows the operand's fact. Any other condition is kept
 // as it is.
-func (k Known) Decide(cond ssa.Value, taken bool, phis map[*ssa.Phi]ssa.Value) {
+func (k Known) Decide(cond ssa.Value, taken bool, path *Path) {
 	if c, ok := cond.(*ssa.BinOp); ok {
 		if v, set, ok := FactOf(c); ok && set.eq == nil {
-			if op, ok := OperandOf(v, phis); ok {
+			if op, ok := OperandOf(v, path); ok {
 				if !taken {
 					set = set.Not()
 				}
@@ -198,8 +243,8 @@ func (k Known) Decide(cond ssa.Value, taken bool, phis map[*ssa.Phi]ssa.Value) {
 // conversions to an interface and the φ-nodes the path resolved, or the
 // length or capacity of one. A load is none: memory may change between two
 // reads of it.
-func OperandOf(v ssa.Value, phis map[*ssa.Phi]ssa.Value) (Operand, bool) {
-	r := Resolve(v, phis)
+func OperandOf(v ssa.Value, path *Path) (Operand, bool) {
+	r := Resolve(v, path)
 	switch x := r.(type) {
 	case *ssa.UnOp:
 		if x.Op == token.MUL {
@@ -212,9 +257,9 @@ func OperandOf(v ssa.Value, phis map[*ssa.Phi]ssa.Value) (Operand, bool) {
 		if b, ok := x.Call.Value.(*ssa.Builtin); ok && len(x.Call.Args) == 1 && fixedLen(x.Call.Args[0].Type()) {
 			switch b.Name() {
 			case "len":
-				return Operand{v: Resolve(x.Call.Args[0], phis), kind: 'l'}, true
+				return Operand{v: Resolve(x.Call.Args[0], path), kind: 'l'}, true
 			case "cap":
-				return Operand{v: Resolve(x.Call.Args[0], phis), kind: 'c'}, true
+				return Operand{v: Resolve(x.Call.Args[0], path), kind: 'c'}, true
 			}
 		}
 	}
@@ -429,31 +474,31 @@ func (s Set) Holds(k *ssa.Const) (bool, bool) {
 
 // Resolve strips conversions from one interface to another from v, and
 // follows a φ-node the path resolved to its edge, until a value that is
-// neither. A resolution seen before ends it. A conversion of a concrete value
-// to an interface is kept: a nil *T in an error is not a nil error.
-func Resolve(v ssa.Value, phis map[*ssa.Phi]ssa.Value) ssa.Value {
-	seen := make(map[ssa.Value]bool)
-	for !seen[v] {
-		seen[v] = true
+// neither. Each edge is read where the path entered the φ-node's block, so a
+// φ-node of a block it entered later is not followed. A conversion of a
+// concrete value to an interface is kept: a nil *T in an error is not a nil
+// error.
+func Resolve(v ssa.Value, path *Path) ssa.Value {
+	at := End
+	for {
 		switch x := v.(type) {
 		case *ssa.ChangeInterface:
 			v = x.X
 		case *ssa.Phi:
-			e, ok := phis[x]
+			e, eat, ok := path.Edge(x, at)
 			if !ok {
 				return v
 			}
-			v = e
+			v, at = e, eat
 		default:
 			return v
 		}
 	}
-	return v
 }
 
 // sameOperand reports whether a and b are one value on the path.
-func sameOperand(a, b ssa.Value, phis map[*ssa.Phi]ssa.Value) bool {
-	a, b = Resolve(a, phis), Resolve(b, phis)
+func sameOperand(a, b ssa.Value, path *Path) bool {
+	a, b = Resolve(a, path), Resolve(b, path)
 	return a == b || Same(a, b, 0)
 }
 

@@ -12,8 +12,8 @@ runs, not for one.
 A run may enter a block of the walk before the log, as a run does that goes round a loop,
 so the blocks of the walk are not new to the run. What keeps the report right is the
 fresh-value rule: the origin of the returned value is defined by no block of the walk, so
-it is the error the run held at the log. And `WF.phiScc` keeps the φ-nodes that the walk
-resolved from being read before the walk entered them.
+it is the error the run held at the log. And the walk reads the operand of a φ-node it resolved
+as it stood when it entered the block (`Prog.resolved`), as the run does.
 -/
 
 namespace ErrLogReturn
@@ -36,96 +36,73 @@ theorem phiOf_defs {t : BlockId} {x : ValId} {φ : Phi} (h : P.phiOf t x = some 
 
 /-! ## Tracing a value through the φ-nodes a walk resolved -/
 
-/-- `x` is traced to `u` through the resolved φ-nodes: each resolved one takes the operand
-of the edge, and `u` is where nothing resolves. -/
-inductive Resolves (res : ValId → Option ValId) : ValId → ValId → Prop where
-  | base {x : ValId} : res x = none → Resolves res x x
-  | step {x e u : ValId} : res x = some e → Resolves res e u → Resolves res x u
+/-- `x`, read at the trail `τ`, is traced to `u` through the resolved φ-nodes: each resolved one
+takes the operand of the edge, read at the trail the rule gives, and `u` is where nothing resolves. -/
+inductive Resolves (res : List BlockId → ValId → Option (ValId × List BlockId)) :
+    List BlockId → ValId → ValId → Prop where
+  | base {τ : List BlockId} {x : ValId} : res τ x = none → Resolves res τ x x
+  | step {τ τ' : List BlockId} {x e u : ValId} :
+      res τ x = some (e, τ') → Resolves res τ' e u → Resolves res τ x u
 
-theorem trace_ne_nil {res : ValId → Option ValId} :
-    ∀ (n : Nat) (x : ValId) (ch : List ValId), trace res n x = some ch → ch ≠ [] := by
+theorem trace_ne_nil {res : List BlockId → ValId → Option (ValId × List BlockId)} :
+    ∀ (n : Nat) (τ : List BlockId) (x : ValId) (ch : List ValId),
+      trace res n τ x = some ch → ch ≠ [] := by
   intro n
   induction n with
-  | zero => intro x ch h; simp [trace] at h
+  | zero => intro τ x ch h; simp [trace] at h
   | succ n ih =>
-    intro x ch h
+    intro τ x ch h
     unfold trace at h
-    cases hr : res x with
+    cases hr : res τ x with
     | none => simp [hr] at h; subst h; simp
-    | some e =>
+    | some r =>
+      obtain ⟨e, τ'⟩ := r
       simp only [hr, Option.map_eq_some_iff] at h
       obtain ⟨ch', _, rfl⟩ := h
       simp
 
-theorem trace_resolves {res : ValId → Option ValId} :
-    ∀ (n : Nat) (x : ValId) (ch : List ValId) (u : ValId),
-      trace res n x = some ch → ch.getLast? = some u → Resolves res x u := by
+theorem trace_resolves {res : List BlockId → ValId → Option (ValId × List BlockId)} :
+    ∀ (n : Nat) (τ : List BlockId) (x : ValId) (ch : List ValId) (u : ValId),
+      trace res n τ x = some ch → ch.getLast? = some u → Resolves res τ x u := by
   intro n
   induction n with
-  | zero => intro x ch u h; simp [trace] at h
+  | zero => intro τ x ch u h; simp [trace] at h
   | succ n ih =>
-    intro x ch u h hl
+    intro τ x ch u h hl
     unfold trace at h
-    cases hr : res x with
+    cases hr : res τ x with
     | none =>
       simp only [hr, Option.some.injEq] at h
       subst h
       simp at hl
       subst hl
       exact Resolves.base hr
-    | some e =>
+    | some r =>
+      obtain ⟨e, τ'⟩ := r
       simp only [hr, Option.map_eq_some_iff] at h
       obtain ⟨ch', hch', rfl⟩ := h
       cases ch' with
-      | nil => exact absurd rfl (trace_ne_nil n e _ hch')
-      | cons y ys => exact Resolves.step hr (ih e _ u hch' (by simpa using hl))
+      | nil => exact absurd rfl (trace_ne_nil n τ' e _ hch')
+      | cons y ys => exact Resolves.step hr (ih τ' e _ u hch' (by simpa using hl))
 
-/-- A φ-node that the walk resolved is one of a block the walk entered. -/
-theorem resolved_dst {x e : ValId} {b : BlockId} :
-    ∀ (steps : List BlockId), P.resolved (steps ++ [b]) x = some e →
-      ∃ t ∈ steps, ∃ φ, P.phiOf t x = some φ := by
-  intro steps
-  induction steps with
+/-- A φ-node that the walk resolved is one of a block of the trail. -/
+theorem resolved_dst {x : ValId} {r : ValId × List BlockId} :
+    ∀ (τ : List BlockId), P.resolved τ x = some r → ∃ t ∈ τ, ∃ φ, P.phiOf t x = some φ := by
+  intro τ
+  induction τ with
   | nil => intro h; simp [Prog.resolved] at h
-  | cons t steps ih =>
+  | cons t τ ih =>
     intro h
-    cases steps with
-    | nil =>
-      simp only [List.singleton_append, Prog.resolved] at h
-      cases hp : P.phiOf t x with
-      | none => simp [hp] at h
-      | some φ => exact ⟨t, List.mem_cons_self .., φ, hp⟩
-    | cons y ys =>
-      simp only [List.cons_append, Prog.resolved] at h
+    cases τ with
+    | nil => simp [Prog.resolved] at h
+    | cons p rest =>
+      simp only [Prog.resolved] at h
       cases hp : P.phiOf t x with
       | some φ => exact ⟨t, List.mem_cons_self .., φ, hp⟩
       | none =>
         simp only [hp] at h
-        obtain ⟨t', ht', hφ⟩ := ih (by simpa using h)
+        obtain ⟨t', ht', hφ⟩ := ih h
         exact ⟨t', List.mem_cons_of_mem _ ht', hφ⟩
-
-/-- The φ-node of the first block that holds one for `x` decides how the walk resolves
-`x`, from the block that follows it in the walk. -/
-theorem resolved_at {x : ValId} {b t : BlockId} {φ : Phi} {B : List BlockId} :
-    ∀ (A : List BlockId), (∀ a ∈ A, P.phiOf a x = none) → P.phiOf t x = some φ →
-      P.resolved (A ++ t :: (B ++ [b])) x = φ.edge (B.headD b) := by
-  intro A
-  induction A with
-  | nil =>
-    intro _ hφ
-    cases B with
-    | nil => simp [Prog.resolved, hφ]
-    | cons y ys => simp [Prog.resolved, hφ]
-  | cons a A ih =>
-    intro hA hφ
-    have ha := hA a (List.mem_cons_self ..)
-    have ih' := ih (fun a' h' => hA a' (List.mem_cons_of_mem _ h')) hφ
-    cases A with
-    | nil =>
-      cases B with
-      | nil => simpa [Prog.resolved, ha] using ih'
-      | cons y ys => simpa [Prog.resolved, ha] using ih'
-    | cons a' A' => simpa [Prog.resolved, ha] using ih'
 
 theorem head_cons {σ : List BlockId} {b : BlockId} (h : σ.head? = some b) :
     ∃ σ', σ = b :: σ' := by
@@ -140,100 +117,46 @@ theorem returns_append {σ : List BlockId} {b : BlockId} (h : σ.head? = some b)
   obtain ⟨σ', rfl⟩ := head_cons h
   cases steps <;> simp [Prog.returns]
 
-/-- A run reaches a block of the walk after another of it only along the walk. -/
-theorem trail_reach_later {A R : List BlockId} {t : BlockId} (h : Trail P (A ++ t :: R)) :
-    ∀ q ∈ A, Reach P none t q := by
-  intro q hq
-  obtain ⟨A1, A2, rfl⟩ := List.append_of_mem hq
-  have hsuf : Trail P (q :: (A2 ++ t :: R)) := by
-    have h' : Trail P (A1 ++ (q :: (A2 ++ t :: R))) := by simpa using h
-    exact h'.suffix (by simp)
-  exact hsuf.mem_reach t (by simp)
+/-- The value a run holds after the blocks `B` of a walk is the value the walk traced it to,
+taken where the walk began.
 
-/-- An operand read at the end of the block before `t` is defined by no block that the walk
-entered at or after `t`: a call it defines again is a new error, which the fresh rule
-(`hu`) leaves out, and a φ-node it resolved again would be read as of the later entry,
-which `WF.phiScc` rules out. -/
-theorem operand_fresh (hwf : WF P) {A B' σ' τ'' : List BlockId} {b t p : BlockId}
-    {u : ValId} {blk : Block} {φ : Phi} {e' : ValId}
-    (htrail : Trail P (A ++ t :: (B' ++ b :: σ')))
-    (hτ : B' ++ (b :: σ') = p :: τ'')
-    (hu : ∀ q ∈ A ++ t :: B', ∀ blk, P.block? q = some blk → u ∉ blk.defs)
-    (hb : P.block? t = some blk) (hφ : φ ∈ blk.phis) (he : (p, e') ∈ φ.edges)
-    (hrest : Resolves (P.resolved ((A ++ t :: B') ++ [b])) e' u) :
-    ∀ q ∈ A ++ [t], ∀ blk', P.block? q = some blk' → e' ∉ blk'.defs := by
-  intro q hq blk' hb' hd'
-  have hqs : q ∈ A ++ t :: B' := by
-    rcases List.mem_append.mp hq with hq | hq
-    · exact List.mem_append_left _ hq
-    · simp at hq; simp [hq]
-  cases hrest with
-  | base _ => exact hu q hqs blk' hb' hd'
-  | step hr2 _ =>
-    obtain ⟨t', ht', φ', hφ'⟩ := resolved_dst (A ++ t :: B') hr2
-    obtain ⟨blk'', hb'', hmem, hdst⟩ := phiOf_mem hφ'
-    have hq' := hwf.unique t' q blk'' blk' e' hb'' hb' (hdst ▸ Block.mem_defs_phi hmem) hd'
-    subst hq'
-    have hbb : blk'' = blk' := Option.some.inj (hb''.symm.trans hb')
-    subst hbb
-    -- the operand is a φ-node of `q`, which the walk enters at or after `t`
-    have hsuf : Trail P (t :: (B' ++ b :: σ')) := htrail.suffix (by simp)
-    rw [hτ] at hsuf
-    have hedge : t ∈ P.succs p := hsuf.succ
-    have htail : Trail P (p :: τ'') := hsuf.tail
-    have hts : Reach P none t t' := by
-      rcases List.mem_append.mp hq with hq | hq
-      · exact trail_reach_later htrail t' hq
-      · have : t' = t := by simpa using hq
-        subst this; exact Reach.refl (by simp)
-    obtain ⟨q'', blk3, hb3, hd3, hdom⟩ := hwf.operandDom t blk φ p e' hb hφ he
-    have hq3 := hwf.unique q'' t' blk3 blk'' e' hb3 hb'' hd3 hd'
-    subst hq3
-    have hqp : Reach P none q'' p := htail.mem_reach q'' (hdom _ htail)
-    have hqt : Reach P none q'' t := Reach.step hqp hedge (by simp)
-    exact hwf.phiScc t blk φ p e' q'' blk'' φ' hb hφ he hb'' hmem hdst ⟨hqt, hts⟩
-
-/-- The value a run holds after the blocks of a walk is the value the walk traced it
-to, taken where the walk began.
-
-`steps = A ++ B`, and the induction runs over `B`, the blocks the run entered first. `A`
-is what was peeled: the blocks entered after those of `B`, which define none of the
-values read so far. The walk resolved each φ-node by the block it entered, so it holds
-for the run when a φ-node of a block of `B` is the first of the blocks that define it.
-That is what `WF.phiScc` gives: an operand read at the end of a block is not a φ-node of
-a block that the walk enters after it. -/
+The induction runs over `B`, the latest block first. A φ-node of its first block takes the
+operand of the edge the run came in on, read before the block, and the walk reads that operand
+at the trail before the block too (`Prog.resolved`). So a φ-node that reads a φ-node of a block
+the walk entered later, as the φ-nodes of a loop that swap two variables do, is read as the run
+reads it. A value that no block of `B` defines is the one the run held at the log, and the
+origin `u` is such a value (`hu`). -/
 theorem val_resolved (hwf : WF P) {σ : List BlockId} {b : BlockId} (hσ : σ.head? = some b)
-    {steps : List BlockId} {u : ValId} (htrail : Trail P (steps ++ σ))
-    (hu : ∀ t ∈ steps, ∀ blk, P.block? t = some blk → u ∉ blk.defs) :
-    ∀ (B A : List BlockId), steps = A ++ B → ∀ x,
-      (∀ q ∈ A, ∀ blk, P.block? q = some blk → x ∉ blk.defs) →
-      Resolves (P.resolved (steps ++ [b])) x u →
+    {u : ValId} :
+    ∀ (B : List BlockId), (∀ t ∈ B, ∀ blk, P.block? t = some blk → u ∉ blk.defs) → ∀ x,
+      Resolves P.resolved (B ++ [b]) x u →
       P.val (B ++ σ) x ≠ none → P.val (B ++ σ) x = P.val σ u := by
+  obtain ⟨σ', rfl⟩ := head_cons hσ
   intro B
   induction B with
   | nil =>
-    intro A hA x hx hres hv
+    intro _ x hres _
     cases hres with
     | base _ => rfl
-    | step hr _ =>
-      exfalso
-      obtain ⟨t', ht', φ, hφ⟩ := resolved_dst steps hr
-      obtain ⟨blk', hb', hd'⟩ := phiOf_defs hφ
-      exact hx t' (by simpa [hA] using ht') blk' hb' hd'
+    | step hr _ => simp [Prog.resolved] at hr
   | cons t B' ih =>
-    intro A hA x hx hres hv
-    have hts : t ∈ steps := by rw [hA]; simp
-    have hsteps : steps ++ [b] = A ++ t :: (B' ++ [b]) := by simp [hA]
-    obtain ⟨σ', rfl⟩ := head_cons hσ
+    intro hu x hres hv
+    have hu' : ∀ q ∈ B', ∀ blk, P.block? q = some blk → u ∉ blk.defs :=
+      fun q hq => hu q (List.mem_cons_of_mem _ hq)
+    obtain ⟨τ'', hτ⟩ : ∃ τ'', B' ++ (b :: σ') = B'.headD b :: τ'' := by
+      cases B' <;> simp
+    obtain ⟨r'', hr''⟩ : ∃ r'', B' ++ [b] = B'.headD b :: r'' := by
+      cases B' <;> simp
+    have htB : (t :: B') ++ [b] = t :: B'.headD b :: r'' := by rw [List.cons_append, hr'']
     cases hb : P.block? t with
     | none => simp [Prog.val, hb] at hv
     | some blk =>
       by_cases hcall : x ∈ blk.callDsts
       · exfalso
         cases hres with
-        | base _ => exact hu t hts blk hb (Block.mem_defs_call hcall)
+        | base _ => exact hu t (List.mem_cons_self ..) blk hb (Block.mem_defs_call hcall)
         | step hr _ =>
-          obtain ⟨t', ht', φ, hφ⟩ := resolved_dst steps hr
+          obtain ⟨t', _, φ, hφ⟩ := resolved_dst _ hr
           obtain ⟨blk', hb', hmem, hdst⟩ := phiOf_mem hφ
           have hq := hwf.unique t' t blk' blk x hb' hb (hdst ▸ Block.mem_defs_phi hmem)
             (Block.mem_defs_call hcall)
@@ -244,64 +167,41 @@ theorem val_resolved (hwf : WF P) {σ : List BlockId} {b : BlockId} (hσ : σ.he
       · cases hf : blk.phis.find? (·.dst == x) with
         | none =>
           have hval := val_other (τ := B' ++ (b :: σ')) hb hcall hf
+          have hφ : P.phiOf t x = none := by simp [Prog.phiOf, hb, hf]
           change P.val (t :: (B' ++ (b :: σ'))) x ≠ none at hv
           change P.val (t :: (B' ++ (b :: σ'))) x = _
           rw [hval] at hv ⊢
-          refine ih (A ++ [t]) (by simp [hA]) x ?_ hres hv
-          intro q hq blk' hb' hd'
-          rcases List.mem_append.mp hq with hq | hq
-          · exact hx q hq blk' hb' hd'
-          · have hqt : q = t := by simpa using hq
-            subst hqt
-            have hbb : blk' = blk := Option.some.inj (hb'.symm.trans hb)
-            subst hbb
-            unfold Block.defs at hd'
-            rcases List.mem_append.mp hd' with hd' | hd'
-            · obtain ⟨φ, hφ, hdd⟩ := List.mem_map.mp hd'
-              exact find_phi_none hf φ hφ hdd
-            · exact hcall hd'
+          have hs : P.resolved ((t :: B') ++ [b]) x = P.resolved (B' ++ [b]) x := by
+            rw [htB, hr'']; simp [Prog.resolved, hφ]
+          refine ih hu' x ?_ hv
+          cases hres with
+          | base h0 => exact Resolves.base (hs ▸ h0)
+          | step h1 h2 => exact Resolves.step (hs ▸ h1) h2
         | some φ =>
-          obtain ⟨hφmem, hφd⟩ := find_phi_dst hf
+          obtain ⟨_, _⟩ := find_phi_dst hf
           have hφ : P.phiOf t x = some φ := by simp [Prog.phiOf, hb, hf]
-          obtain ⟨τ'', hτ⟩ : ∃ τ'', B' ++ (b :: σ') = B'.headD b :: τ'' := by
-            cases B' <;> simp
           have hvx : P.val (t :: (B' ++ (b :: σ'))) x =
               (φ.edge (B'.headD b)).bind (P.val (B' ++ (b :: σ'))) := by
             rw [hτ]; exact val_phi hb hcall hf
           change P.val (t :: (B' ++ (b :: σ'))) x ≠ none at hv
           change P.val (t :: (B' ++ (b :: σ'))) x = _
           rw [hvx] at hv ⊢
-          have hnoA : ∀ a ∈ A, P.phiOf a x = none := by
-            intro a ha
-            cases hpa : P.phiOf a x with
-            | none => rfl
-            | some φ' =>
-              exfalso
-              obtain ⟨blka, hba, hda⟩ := phiOf_defs hpa
-              exact hx a ha blka hba hda
-          have hres' : P.resolved (steps ++ [b]) x = φ.edge (B'.headD b) := by
-            rw [hsteps]; exact resolved_at (B := B') A hnoA hφ
+          have hs : P.resolved ((t :: B') ++ [b]) x =
+              (φ.edge (B'.headD b)).map fun e => (e, B' ++ [b]) := by
+            rw [htB, hr'']; simp [Prog.resolved, hφ]
           cases hpe : φ.edge (B'.headD b) with
           | none => rw [hpe] at hv; exact absurd rfl hv
           | some e' =>
-            rw [hpe] at hv
+            rw [hpe] at hv hs
             change P.val (B' ++ (b :: σ')) e' ≠ none at hv
             change P.val (B' ++ (b :: σ')) e' = _
             cases hres with
-            | base h0 => rw [hres', hpe] at h0; simp at h0
-            | step hr hrest =>
-              rw [hres', hpe] at hr
-              cases hr
-              refine ih (A ++ [t]) (by simp [hA]) e' ?_ hrest hv
-              have htr : Trail P (A ++ t :: (B' ++ b :: σ')) := by
-                have := htrail
-                rw [hA] at this
-                simpa using this
-              have hu' : ∀ q ∈ A ++ t :: B', ∀ blk, P.block? q = some blk → u ∉ blk.defs := by
-                rw [← hA]; exact hu
-              have hrest' : Resolves (P.resolved ((A ++ t :: B') ++ [b])) e' u := by
-                rw [← hA]; exact hrest
-              exact operand_fresh hwf htr hτ hu' hb hφmem (Phi.edge_mem hpe) hrest'
+            | base h0 => rw [hs] at h0; simp at h0
+            | step h1 h2 =>
+              rw [hs] at h1
+              simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at h1
+              obtain ⟨rfl, rfl⟩ := h1
+              exact ih hu' e' h2 hv
 
 /-! ## A report is a path every run can follow -/
 
@@ -339,7 +239,7 @@ origin no block of the walk defines again. -/
 theorem mem_reports {r : Report} (hr : r ∈ P.reports) :
     (r.site.1, r.site.2, r.logged) ∈ P.sites ∧ r.steps ∈ P.walks r.site.1 P.n [] ∧
     ∃ w, P.returns (r.steps ++ [r.site.1]) = some w ∧
-      Resolves (P.resolved (r.steps ++ [r.site.1])) w r.logged ∧
+      Resolves P.resolved (r.steps ++ [r.site.1]) w r.logged ∧
       P.redefined r.steps r.logged = false := by
   unfold Prog.reports Prog.reportsWith at hr
   rw [List.mem_filterMap] at hr
@@ -353,7 +253,7 @@ theorem mem_reports {r : Report} (hr : r ∈ P.reports) :
   | none => simp [hw] at hch
   | some w =>
     simp only [hw] at hch
-    cases ht : trace (P.resolved (steps ++ [b])) (P.n + 1) w with
+    cases ht : trace P.resolved (P.n + 1) (steps ++ [b]) w with
     | none => simp [ht] at hch
     | some ch' =>
       simp only [ht] at hch
@@ -363,7 +263,7 @@ theorem mem_reports {r : Report} (hr : r ∈ P.reports) :
         simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true', Bool.true_and] at hl
         refine ⟨hs, hsteps, w, ?_, ?_, hl.2⟩
         · simp
-        · simpa using trace_resolves _ _ _ _ ht hl.1
+        · simpa using trace_resolves _ _ _ _ _ ht hl.1
       · simp only [hl, Bool.false_eq_true, ↓reduceIte] at hch
         simp at hch
 
@@ -396,8 +296,7 @@ theorem sound (hwf : WF P) {r : Report} (hr : r ∈ P.reports) {σ : List BlockI
     simp [hd] at this
   have hret' : P.returns (r.steps ++ σ) = some w := by
     rw [returns_append hb]; exact hret
-  have key := val_resolved hwf hb htrail hu r.steps [] (by simp) w (by simp) hres
-    (hwf.val_ret htrail hret')
+  have key := val_resolved hwf hb r.steps hu w hres (hwf.val_ret htrail hret')
   exact ⟨htrail, List.suffix_append _ _, w, id, hret', hid, by rw [key]; exact hid⟩
 
 /-- A report is a run on which one error is logged and then returned. -/

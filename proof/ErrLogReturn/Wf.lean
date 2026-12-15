@@ -11,11 +11,9 @@ A use is defined where its definition dominates it. That is what SSA says, and i
 decided by `domB`, a closure over the graph, since a graph with cycles has more runs than
 a check can list.
 
-The last check, `checkScc`, is not a rule of SSA. It rules out a φ-node that reads a
-φ-node of a block on a common cycle with its own, as the φ-nodes of a loop that swap
-variables do. The walk resolves a φ-node once, by the edge it entered the block on, so it
-reads such an operand as of the later entry. `Phi.swap_unsound` is the program where that
-reports an error that no run logs and returns.
+A φ-node may read a φ-node of a block on a cycle with its own, as the φ-nodes of a loop that
+swap two variables do (`Prog.phiCycle`). That is SSA, and the model covers it: the walk reads
+such an operand as it stood when it entered the block (`Prog.resolved`, `swap_reports_hold`).
 -/
 
 namespace ErrLogReturn
@@ -109,27 +107,25 @@ def Prog.checkUnique (P : Prog) : Bool :=
           | none => false
           | some blk' => blk.defs.all fun x => !blk'.defs.contains x
 
-/-- A φ-node does not read a φ-node of a block on a cycle with its own. -/
-def Prog.checkScc (P : Prog) : Bool :=
-  (List.range P.n).all fun t =>
-    match P.block? t with
-    | none => false
-    | some blk =>
-      blk.phis.all fun φ => φ.edges.all fun e =>
-        (List.range P.n).all fun q =>
-          match P.block? q with
-          | none => true
-          | some blk' =>
-            !(blk'.phis.any (·.dst == e.2)) || P.cannotReach q t || P.cannotReach t q
-
-/-- Everything `wfB` decides but `checkScc`: the checks of a program whose φ-nodes may read
-a φ-node of a block on a cycle with their own. `swap_unsound` (Fresh.lean) is such a program. -/
-def Prog.wfCore (P : Prog) : Bool :=
+/-- The program is well-formed. -/
+def Prog.wfB (P : Prog) : Bool :=
   P.n != 0 && P.checkEdges && P.checkReach && P.checkBranch && P.checkEntry
     && P.checkPhis && P.checkUnique && P.checkOrder && P.checkUses
 
-/-- The program is well-formed. -/
-def Prog.wfB (P : Prog) : Bool := P.wfCore && P.checkScc
+/-- Some φ-node reads a φ-node of a block on a cycle with its own, as `prev, cur = cur, mk()` in
+a loop does. It is no check: the generator counts the programs that have one, since the rule that
+read an operand by reference was wrong on them (`swap_unsound`, #60). -/
+def Prog.phiCycle (P : Prog) : Bool :=
+  (List.range P.n).any fun t =>
+    match P.block? t with
+    | none => false
+    | some blk =>
+      blk.phis.any fun φ => φ.edges.any fun e =>
+        (List.range P.n).any fun q =>
+          match P.block? q with
+          | none => false
+          | some blk' =>
+            blk'.phis.any (·.dst == e.2) && !P.cannotReach q t && !P.cannotReach t q
 
 /-- The first check a program fails, in words, for a generator to print. -/
 def Prog.wfError (P : Prog) : Option String :=
@@ -142,7 +138,6 @@ def Prog.wfError (P : Prog) : Option String :=
   else if !P.checkUnique then some "a value is defined twice"
   else if !P.checkOrder then some "a log call precedes the call that defines its argument"
   else if !P.checkUses then some "a use is not defined where it is read"
-  else if !P.checkScc then some "a φ-node reads a φ-node of a block on a cycle with its own"
   else none
 
 /-- What the theorems may assume of a program: what `wfB` decides, in the terms
@@ -174,9 +169,5 @@ structure WF (P : Prog) : Prop where
     ∃ q blk', P.block? q = some blk' ∧ a ∈ blk'.defs ∧ P.Dom q t
   retDom : ∀ t blk a, P.block? t = some blk → blk.term = .ret (some a) →
     ∃ q blk', P.block? q = some blk' ∧ a ∈ blk'.defs ∧ P.Dom q t
-  /-- A φ-node does not read a φ-node of a block on a cycle with its own. -/
-  phiScc : ∀ t blk φ p e q blk' φ', P.block? t = some blk → φ ∈ blk.phis → (p, e) ∈ φ.edges →
-    P.block? q = some blk' → φ' ∈ blk'.phis → φ'.dst = e →
-    ¬ (Reach P none q t ∧ Reach P none t q)
 
 end ErrLogReturn

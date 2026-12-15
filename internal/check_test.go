@@ -67,11 +67,6 @@ func F(e error, n int, b bool, ch chan int) {
 	if got := checkStrip(boxed); got != e {
 		t.Errorf("checkStrip through two conversions = %v", got)
 	}
-	// A cycle of resolutions ends.
-	p1, p2 := &ssa.Phi{}, &ssa.Phi{}
-	if got := cond.Resolve(p1, map[*ssa.Phi]ssa.Value{p1: p2, p2: p1}); got != ssa.Value(p1) && got != ssa.Value(p2) {
-		t.Errorf("cond.Resolve of a cycle = %v", got)
-	}
 	// cond.Canon strips a conversion chain, stops at a receive, and at
 	// a call that is not len or cap.
 	var deep ssa.Value = n
@@ -119,6 +114,45 @@ func F(e error, n int, b bool, ch chan int) {
 	self := &ssa.BinOp{Op: token.LSS, X: phi, Y: &ssa.BinOp{Op: token.ADD, X: phi, Y: ssa.NewConst(constant.MakeInt64(1), types.Typ[types.Int])}}
 	if _, ok := loop.LastOf(self, true, phi, 1, false); ok {
 		t.Error("loop.LastOf of a counter against itself")
+	}
+}
+
+func TestCheckResolveSwap(t *testing.T) {
+	sp := checkTestBuild(t, `package p
+func F(c func() bool) bool {
+	a, b := false, true
+	for c() { a, b = b, false }
+	return a
+}`)
+	fn := sp.Func("F")
+	var head *ssa.BasicBlock
+	var a, b *ssa.Phi
+	for _, blk := range fn.Blocks {
+		for _, in := range blk.Instrs {
+			if phi, ok := in.(*ssa.Phi); ok && len(phi.Edges) == 2 {
+				head = blk
+				if _, ok := phi.Edges[1].(*ssa.Phi); ok {
+					a = phi
+				} else {
+					b = phi
+				}
+			}
+		}
+	}
+	if a == nil || b == nil {
+		t.Fatalf("no swap at the loop head:\n%v", fn)
+	}
+	// The walk came round the back edge into the head: a takes b as the
+	// iteration before left it, which this entry does not resolve.
+	path := &cond.Path{
+		Phis:  map[*ssa.Phi]ssa.Value{a: a.Edges[1], b: b.Edges[1]},
+		Depth: map[*ssa.BasicBlock]int{head: 1},
+	}
+	if got := cond.Resolve(a, path); got != ssa.Value(b) {
+		t.Errorf("cond.Resolve(a) = %v, want the φ-node b, unresolved", got)
+	}
+	if got := cond.Resolve(b, path); got != b.Edges[1] {
+		t.Errorf("cond.Resolve(b) = %v, want its back edge", got)
 	}
 }
 

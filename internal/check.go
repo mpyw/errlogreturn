@@ -149,7 +149,7 @@ func (c *checker) checkReturned(fn *ssa.Function, b *ssa.BasicBlock, i int, u si
 		cut:    make(map[ssa.Value]bool),
 		seen:   make(map[checkSeen]bool),
 		defs:   make(map[*ssa.BasicBlock]bool),
-		phis:   make(map[*ssa.Phi]ssa.Value),
+		path:   cond.Path{Phis: make(map[*ssa.Phi]ssa.Value), Depth: make(map[*ssa.BasicBlock]int)},
 		prev:   make(map[*ssa.BasicBlock]*ssa.BasicBlock),
 	}
 	// With too many conditions decided at the log to carry, only the log's
@@ -226,8 +226,9 @@ type checkWalk struct {
 	// defs holds the blocks that define what was logged.
 	defs  map[*ssa.BasicBlock]bool
 	steps int
-	// phis resolves the φ-nodes of the blocks on the path.
-	phis map[*ssa.Phi]ssa.Value
+	// path resolves the φ-nodes of the blocks on the path, and says when
+	// each was entered.
+	path cond.Path
 	// prev maps each block the path entered to the block it came from. Its
 	// keys are the blocks entered, where values are defined afresh.
 	prev map[*ssa.BasicBlock]*ssa.BasicBlock
@@ -251,16 +252,16 @@ func (w *checkWalk) block(b *ssa.BasicBlock, from int, known cond.Known) *ssa.Re
 		if w.u.deferred {
 			// A deferred call runs at the return, so a variable it
 			// captured is read there, and nothing it reads is stale.
-			got, fresh = w.c.walkerErrs(w.fn, w.u.values, ret, w.phis, nil, along), nil
+			got, fresh = w.c.walkerErrs(w.fn, w.u.values, ret, &w.path, nil, along), nil
 		}
-		if w.c.checkShares(w.fn, ret, w.phis, w.u.via, got, fresh, along) {
+		if w.c.checkShares(w.fn, ret, &w.path, w.u.via, got, fresh, along) {
 			return ret
 		}
 	}
 	if w.full {
 		return nil
 	}
-	for _, s := range cond.Succs(b, w.phis, known) {
+	for _, s := range cond.Succs(b, &w.path, known) {
 		if w.exits[[2]*ssa.BasicBlock{b, s}] {
 			continue
 		}
@@ -279,7 +280,7 @@ func (w *checkWalk) block(b *ssa.BasicBlock, from int, known cond.Known) *ssa.Re
 		// condition computed from one of them held for an earlier pass.
 		next := known.Without(func(v ssa.Value) bool { return w.c.checkDepends(v, s) })
 		if iff, ok := b.Instrs[len(b.Instrs)-1].(*ssa.If); ok && b.Succs[0] != b.Succs[1] && s != b {
-			next.Decide(iff.Cond, s == b.Succs[0], w.phis)
+			next.Decide(iff.Cond, s == b.Succs[0], &w.path)
 		}
 		next, carried := w.checkRelevant(next, s)
 		if !carried {
@@ -334,7 +335,7 @@ func (w *checkWalk) enterFrozen(b, s *ssa.BasicBlock, known cond.Known) *ssa.Ret
 	if iff, ok := b.Instrs[len(b.Instrs)-1].(*ssa.If); ok && b.Succs[0] != b.Succs[1] && s != b {
 		if c, ok := iff.Cond.(*ssa.BinOp); ok {
 			if v, _, ok := cond.FactOf(c); ok {
-				if op, ok := cond.OperandOf(v, w.phis); ok {
+				if op, ok := cond.OperandOf(v, &w.path); ok {
 					was, had := known.Facts[op]
 					facts = append(facts, factWas{op, was, had})
 				}
@@ -342,7 +343,7 @@ func (w *checkWalk) enterFrozen(b, s *ssa.BasicBlock, known cond.Known) *ssa.Ret
 		}
 		was, had := known.Conds[iff.Cond]
 		conds = append(conds, condWas{iff.Cond, was, had})
-		known.Decide(iff.Cond, s == b.Succs[0], w.phis)
+		known.Decide(iff.Cond, s == b.Succs[0], &w.path)
 	}
 	var ret *ssa.Return
 	if key := w.checkSeenKey(s, b, known); !w.seen[key] {
@@ -472,10 +473,16 @@ func checkCycles(fn *ssa.Function) map[*ssa.BasicBlock]bool {
 }
 
 // enter extends the path from b into s, walks s, and takes the path back.
+//
+// The path has not entered s, so none of its φ-nodes is resolved yet, and
+// taking the path back unresolves them. An edge is kept as the SSA value it
+// names, and the path records when s was entered, so that the edge is read as
+// it stood then: the walker and cond.Resolve read it at the point before s. A
+// φ-node that reads a φ-node of a block entered later, as `prev, cur = cur,
+// mk()` does round a loop, gets the value of the iteration before, not the
+// new one.
 func (w *checkWalk) enter(b, s *ssa.BasicBlock, known cond.Known) *ssa.Return {
 	pred := slices.Index(s.Preds, b)
-	// The path has not entered s, so none of its φ-nodes is resolved yet,
-	// and taking the path back unresolves them.
 	var resolved []*ssa.Phi
 	for _, in := range s.Instrs {
 		phi, ok := in.(*ssa.Phi)
@@ -484,18 +491,20 @@ func (w *checkWalk) enter(b, s *ssa.BasicBlock, known cond.Known) *ssa.Return {
 		}
 		if pred >= 0 && pred < len(phi.Edges) {
 			resolved = append(resolved, phi)
-			w.phis[phi] = phi.Edges[pred]
+			w.path.Phis[phi] = phi.Edges[pred]
 			w.phiVal[w.reads.phiIdx[phi]] = phi.Edges[pred]
 		}
 	}
 	wh := w.c.checkWriteHash(s)
+	w.path.Depth[s] = len(w.prev) + 1
 	w.prev[s] = b
 	w.writes += wh
 	ret := w.block(s, 0, known)
 	w.writes -= wh
 	delete(w.prev, s)
+	delete(w.path.Depth, s)
 	for _, phi := range resolved {
-		delete(w.phis, phi)
+		delete(w.path.Phis, phi)
 		w.phiVal[w.reads.phiIdx[phi]] = nil
 	}
 	return ret
@@ -1236,7 +1245,7 @@ func checkLive(fn *ssa.Function) map[*ssa.BasicBlock]bool {
 // checkShares reports whether an error result of ret shares an origin with
 // logged. A value defined in a block of fresh was defined again after it was
 // logged, and does not count.
-func (c *checker) checkShares(fn *ssa.Function, ret *ssa.Return, phis map[*ssa.Phi]ssa.Value, via ssa.Value, logged map[walkerOrigin]bool, fresh map[*ssa.BasicBlock]*ssa.BasicBlock, along *store.Along) bool {
+func (c *checker) checkShares(fn *ssa.Function, ret *ssa.Return, path *cond.Path, via ssa.Value, logged map[walkerOrigin]bool, fresh map[*ssa.BasicBlock]*ssa.BasicBlock, along *store.Along) bool {
 	if len(logged) == 0 {
 		return false
 	}
@@ -1244,7 +1253,7 @@ func (c *checker) checkShares(fn *ssa.Function, ret *ssa.Return, phis map[*ssa.P
 		if !typeutil.IsError(r.Type()) {
 			continue
 		}
-		for v := range c.walkerErrs(fn, []ssa.Value{r}, ret, phis, via, along) {
+		for v := range c.walkerErrs(fn, []ssa.Value{r}, ret, path, via, along) {
 			if !logged[v] {
 				continue
 			}

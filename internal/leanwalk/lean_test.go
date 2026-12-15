@@ -37,10 +37,11 @@ const leanDefaultPrograms = 4000
 type leanAnswer struct {
 	WellFormed bool         `json:"wellFormed"`
 	Why        string       `json:"why"`
-	Scc        bool         `json:"scc"`
 	Reports    []leanReport `json:"reports"`
 	Genuine    [][2]int     `json:"genuine"`
 	Expand     [][2]int     `json:"expand"`
+	ByRef      [][2]int     `json:"byRef"`
+	PhiCycle   bool         `json:"phiCycle"`
 	Naive      [][2]int     `json:"naive"`
 	NoExits    [][2]int     `json:"noExits"`
 	Dropped    [][2]int     `json:"dropped"`
@@ -119,19 +120,12 @@ type leanProgram struct {
 // leanSkip is why a generated program is not held to the model.
 type leanSkip string
 
+// leanSkipBudget is a program whose walk of some log call would enter more
+// blocks than the analyzer's step budget (checkMaxSteps). Past it the analyzer
+// gives the walk up, and the model does not (`reportsWithin_eq`).
+//
 //declscope:shared // floor_test.go limits how many programs are left out
-const (
-	// leanSkipScc is a program with a φ-node that reads a φ-node of a block on
-	// a cycle with its own, such as `prev, cur = cur, mk()` in a loop. The
-	// analyzer resolves both φ-nodes by one edge and reports what no run does
-	// (`swap_unsound` in proof/ErrLogReturn/Fresh.lean), so the model, which
-	// is proved sound, does not follow it.
-	leanSkipScc leanSkip = "a φ-node reads a φ-node of its own cycle"
-	// leanSkipBudget is a program whose walk of some log call would enter more
-	// blocks than the analyzer's step budget (checkMaxSteps). Past it the analyzer
-	// gives the walk up, and the model does not (`reportsWithin_eq`).
-	leanSkipBudget leanSkip = "a walk past the analyzer's step budget"
-)
+const leanSkipBudget leanSkip = "a walk past the analyzer's step budget"
 
 // TestAnalyzerAgreesWithLean holds the analyzer's path walk to the Lean model
 // of it. Random functions are rendered as Go source, the analyzer runs on the
@@ -259,10 +253,6 @@ func leanRun(t *testing.T, sources []genSource) []*leanProgram {
 			t.Fatalf("%s: the model's answer %s: %v", p.name, raw, err)
 		}
 		if !p.answer.WellFormed {
-			if p.answer.Scc {
-				p.skipped = leanSkipScc
-				continue
-			}
 			t.Fatalf("%s: the model finds the extracted program malformed: %s\n%s", p.name, p.answer.Why, leanDescribe(p))
 		}
 		if !p.answer.WithinBudget {
@@ -388,10 +378,9 @@ func leanDescribe(p *leanProgram) string {
 // (`Prog.genuine`). This is one direction: the walk is silent by design on many log calls that a
 // run logs and returns, so a run is no claim on it.
 //
-// Two kinds of program are not held. On a φ-node that reads a φ-node of its own cycle the analyzer
-// is wrong (#60), so its reports there are only counted, and those no run backs. A counted loop
-// that steps away from its bound ends only when the counter wraps round, so a claim that no run
-// within the budget backs there is counted too, not failed (genFunc.genRunaway).
+// One kind of program is not held. A counted loop that steps away from its bound ends only when
+// the counter wraps round, so a claim that no run within the budget backs there is counted, not
+// failed (genFunc.genRunaway).
 func leanOracle(t *testing.T, sources []genSource, programs []*leanProgram) {
 	start := time.Now()
 	texts := make([]string, len(sources))
@@ -421,9 +410,6 @@ func leanOracle(t *testing.T, sources []genSource, programs []*leanProgram) {
 		runs += r.Runs
 		runaway := sources[p.pkg].funcs[p.index].genRunaway()
 		floors.leanAddRuns(p, r, first[name], runaway)
-		if p.skipped == leanSkipScc {
-			continue
-		}
 		if wrong, _ := leanUnbacked(p, r); len(wrong) > 0 && !runaway {
 			failed++
 			if failed <= 5 {
@@ -509,9 +495,6 @@ var leanOracleMins = map[string]int{
 	// Programs whose runs choose the start of a counted loop, and functions with a run cut.
 	"programs whose runs choose a loop's start": 1050,
 	"programs with a run cut":                   1150,
-	// The analyzer's reports on a φ-node that reads a φ-node of its own cycle that no run backs
-	// (#60, `swap_unsound`).
-	"reports of the analyzer on a swap that no run backs": 2,
 }
 
 // leanAddRuns counts the shapes of one program and its runs: r at the last budget it ran at, first at
@@ -520,19 +503,11 @@ func (f floorCounts) leanAddRuns(p *leanProgram, r, first oracleReport, runaway 
 	wrong, dead := leanUnbacked(p, r)
 	if runaway && len(wrong)+len(dead) > 0 {
 		f["programs with a runaway loop and a claim no run backs"]++
-	} else if len(dead) > 0 && p.skipped != leanSkipScc {
+	} else if len(dead) > 0 {
 		f[leanOracleDead]++
 	}
 	if r.Cut > 0 {
 		f["programs with a run cut"]++
-	}
-	if p.skipped == leanSkipScc {
-		for log, ret := range p.reported {
-			if !r.oracleHas(log, ret) {
-				f["reports of the analyzer on a swap that no run backs"]++
-			}
-		}
-		return
 	}
 	if p.skipped != "" {
 		return

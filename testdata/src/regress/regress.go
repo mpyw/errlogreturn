@@ -2421,3 +2421,50 @@ func logAfterFirstDown(lo int) error {
 	}
 	return err
 }
+
+// ===== Two errors swapped round a loop (#60) =====
+
+// prev takes cur as the iteration before left it, which was not logged.
+func swapPrevCur() error {
+	prev, cur := do(), do()
+	for i := 0; i < 3; i++ {
+		prev, cur = cur, do()
+		if i == 2 {
+			log.Println(cur)
+		}
+	}
+	return prev
+}
+
+// The same through a wrap: prev wraps the cur of the iteration before.
+func swapWrapped(more func() bool) error {
+	prev, cur := do(), do()
+	for more() {
+		prev, cur = fmt.Errorf("prev: %w", cur), do()
+		log.Println(cur)
+	}
+	return prev
+}
+
+// cur is the error the last iteration logged.
+func swapReturnsCur(more func() bool) error {
+	prev, cur := do(), do()
+	for more() {
+		prev, cur = cur, do()
+		log.Println(cur) // want `error is logged here`
+	}
+	_ = prev
+	return cur
+}
+
+// p.err holds cur as it stood when the iteration before stored it.
+func swapStored(more func() bool) error {
+	var p struct{ err error }
+	cur := do()
+	for more() {
+		p.err = cur
+		cur = do()
+		log.Println(cur)
+	}
+	return p.err
+}

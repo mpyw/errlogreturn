@@ -29,27 +29,30 @@ loop exits that `Prog.exits` drops.
 
 namespace ErrLogReturn
 
-/-- The φ-nodes a walk resolved. `τ` is the trail of the walk, the latest block
-first, and ends at the block of the log call, which the walk did not enter, so its
-φ-nodes stay unresolved (`checkWalk.phis`, filled by `checkWalk.enter`).
+/-- The φ-node of `x` that a walk resolved, and where its operand is read. `τ` is the trail of
+the walk, the latest block first, and ends at the block of the log call, which the walk did not
+enter, so its φ-nodes stay unresolved (`checkWalk.phis`, filled by `checkWalk.enter`).
 
-The first block of `τ` that has a φ-node for `x` gives its operand on the edge the
-walk took, which is the block that follows it in `τ`. -/
-def Prog.resolved (P : Prog) : List BlockId → ValId → Option ValId
+The first block of `τ` that has a φ-node for `x` gives its operand on the edge the walk took,
+which is the block that follows it in `τ`. The operand is read as it stood when the walk took
+that edge, so the trail it is read at is the one before the block (`cond.Path.Edge`): a φ-node of
+a block that the walk entered later is not resolved there, and stands for itself. -/
+def Prog.resolved (P : Prog) : List BlockId → ValId → Option (ValId × List BlockId)
   | t :: p :: rest, x =>
     match P.phiOf t x with
-    | some φ => φ.edge p
+    | some φ => (φ.edge p).map fun e => (e, p :: rest)
     | none => P.resolved (p :: rest) x
   | _, _ => none
 
-/-- How a value is traced back: through each resolved φ-node to the value it takes,
-and no further than a value that nothing resolves. The list ends at the origin
-(`walker.visit`). A φ-node that resolves in a circle has no origin. -/
-def trace (res : ValId → Option ValId) : Nat → ValId → Option (List ValId)
-  | 0, _ => none
-  | n + 1, x =>
-    match res x with
-    | some e => (trace res n e).map (x :: ·)
+/-- How a value is traced back: through each resolved φ-node to the value it takes, at the trail
+the resolution says, and no further than a value that nothing resolves. The list ends at the origin
+(`walker.visit`). `res` is the rule that resolves; the walk's is `Prog.resolved`. -/
+def trace (res : List BlockId → ValId → Option (ValId × List BlockId)) :
+    Nat → List BlockId → ValId → Option (List ValId)
+  | 0, _, _ => none
+  | n + 1, τ, x =>
+    match res τ x with
+    | some (e, τ') => (trace res n τ' e).map (x :: ·)
     | none => some [x]
 
 /-- The edges out of `cur` that the walk takes, leaving out those of `ex`. -/
@@ -101,7 +104,7 @@ def Prog.handsWith (P : Prog) (fresh : Bool) (b : BlockId) (v : ValId) (steps : 
   match P.returns (steps ++ [b]) with
   | none => none
   | some w =>
-    match trace (P.resolved (steps ++ [b])) (P.n + 1) w with
+    match trace P.resolved (P.n + 1) (steps ++ [b]) w with
     | some ch =>
       if ch.getLast? == some v && !(fresh && P.redefined steps v) then some ch else none
     | none => none
@@ -198,28 +201,49 @@ of its edges, so that a log call of it counted as a log call of each. -/
 def Prog.phiAny (P : Prog) (x : ValId) : Option Phi :=
   P.blocks.findSome? fun blk => blk.phis.find? (·.dst == x)
 
-/-- What the expanding rule says a log call of `x` logged: `x`, and what each edge of
-a φ-node `x` is says it logged. -/
-def Prog.expanded (P : Prog) : Nat → ValId → List ValId
-  | 0, x => [x]
-  | n + 1, x =>
-    x :: match P.phiAny x with
-      | some φ => φ.edges.flatMap fun e => P.expanded n e.2
-      | none => []
+/-- What the expanding rule says a log call of the values `xs` logged: each of them, and what
+each edge of a φ-node among them says, for `n` rounds. Each value is listed once, so φ-nodes of a
+loop that read each other do not make the list grow with the rounds. -/
+def Prog.expanded (P : Prog) : Nat → List ValId → List ValId
+  | 0, xs => xs
+  | n + 1, xs =>
+    let ys := (xs.flatMap fun x => match P.phiAny x with
+      | some φ => φ.edges.map (·.2)
+      | none => []).eraseDups.filter (!xs.contains ·)
+    if ys.isEmpty then xs else P.expanded n (xs ++ ys)
 
-/-- The log call at `b` that logs `v`, under the expanding rule: the walk reaches a
-return whose origin is anything the expansion of `v` holds. -/
-def Prog.expandHands (P : Prog) (b : BlockId) (v : ValId) (steps : List BlockId) : Bool :=
+/-- The log call at `b`, under the expanding rule, where `ex` is what it says the call logged:
+the walk reaches a return whose origin is one of `ex`. -/
+def Prog.expandHands (P : Prog) (b : BlockId) (ex : List ValId) (steps : List BlockId) : Bool :=
   match P.returns (steps ++ [b]) with
   | none => false
   | some w =>
-    match trace (P.resolved (steps ++ [b])) (P.n + 1) w with
-    | some ch => (ch.getLast?).any fun u =>
-        (P.expanded (P.n + 1) v).contains u && !P.redefined steps u
+    match trace P.resolved (P.n + 1) (steps ++ [b]) w with
+    | some ch => (ch.getLast?).any fun u => ex.contains u && !P.redefined steps u
     | none => false
 
 def Prog.expandReports (P : Prog) : List (BlockId × Nat) :=
-  (P.sites.filter fun (b, _, v) => (P.walks b P.n []).any (P.expandHands b v)).map fun (b, i, _) => (b, i)
+  (P.sites.filter fun (b, _, v) =>
+    (P.walks b P.n []).any (P.expandHands b (P.expanded (P.n + 1) [v]))).map fun (b, i, _) => (b, i)
+
+/-! The second rule read the operand of a resolved φ-node under the resolutions of the whole walk,
+not of the walk up to the block. A φ-node that reads a φ-node of a block the walk entered later,
+as the φ-nodes of a loop that swap two variables do, then took that block's new operand
+(`swap_unsound`, #60). -/
+
+/-- The rule that read each operand by reference: `Prog.resolved`, read at the whole trail. -/
+def Prog.resolvedRef (P : Prog) (τ : List BlockId) (x : ValId) : Option (ValId × List BlockId) :=
+  (P.resolved τ x).map fun r => (r.1, τ)
+
+/-- The log calls that the rule that reads by reference reports. -/
+def Prog.refReports (P : Prog) : List (BlockId × Nat) :=
+  (P.sites.filter fun (b, _, v) => (P.walks b P.n []).any fun steps =>
+    match P.returns (steps ++ [b]) with
+    | none => false
+    | some w =>
+      match trace P.resolvedRef (P.n + 1) (steps ++ [b]) w with
+      | some ch => ch.getLast? == some v && !P.redefined steps v
+      | none => false).map fun (b, i, _) => (b, i)
 
 /-! ## What happens at run time -/
 
