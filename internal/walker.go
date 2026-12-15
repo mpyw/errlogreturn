@@ -575,13 +575,40 @@ func (w *walker) read(root ssa.Value, path []int, at ssa.Instruction) {
 		w.written(s, path, at)
 	}
 	// A local variable nothing was stored in stands for its value, which
-	// is how errors.As fills its target.
+	// is how errors.As fills its target. The target is an error in the
+	// chain of the error As is handed, so it carries that error, as
+	// errors.Unwrap's result does.
 	if a, ok := root.(*ssa.Alloc); ok && (r.Unwritten || r.Zero) && len(r.Writes) == 0 && len(path) == 0 {
 		w.markVar(a)
+		for _, call := range walkerAsCalls(a) {
+			w.value(call.Call.Args[0], call)
+		}
 	}
 	if r.Unwritten {
 		w.entry(root, path, at)
 	}
+}
+
+// walkerAsCalls are the calls of errors.As that fill the local variable a.
+func walkerAsCalls(a *ssa.Alloc) []*ssa.Call {
+	var out []*ssa.Call
+	for _, r := range *a.Referrers() {
+		mi, ok := r.(*ssa.MakeInterface)
+		if !ok {
+			continue
+		}
+		for _, u := range *mi.Referrers() {
+			call, ok := u.(*ssa.Call)
+			if !ok || len(call.Call.Args) != 2 || call.Call.Args[1] != mi {
+				continue
+			}
+			if obj := typeutil.StaticFunc(call.Common()); obj != nil && obj.Pkg() != nil &&
+				obj.Pkg().Path() == "errors" && obj.Name() == "As" {
+				out = append(out, call)
+			}
+		}
+	}
+	return out
 }
 
 // readMust visits what memory holds on every path to the read, when more than

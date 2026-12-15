@@ -311,6 +311,14 @@ control "a return of nil counts against carrying the input" internal/summary.go 
 control "a nil operand of a returned φ-node counts against carrying the input" internal/summary.go \
     's/if phi, ok := v\.\(\*ssa\.Phi\); ok \{/if phi, ok := v.(*ssa.Phi); ok \&\& false {/' \
     go test -count=1 -run '^TestAnalyzer$' .
+# errors.As fills its target with an error in the chain of the one it is
+# handed, so a read of the target carries that error, in the may and the must
+# walk alike (walkerAsCalls). Read as an error of its own, a helper that returns
+# the target was "sometimes carries" and its callers were silent (#62,
+# testdata/src/nilwrap). The model has no errors.As.
+control "an errors.As target is an error of its own" internal/walker.go \
+    's/for _, call := range walkerAsCalls\(a\) \{/for _, call := range walkerAsCalls(a)[:0] {/' \
+    go test -count=1 -run '^TestAnalyzer$' .
 control "the Lean port counts a return of nil against carrying the input" proof/ErrLogReturn/Sys.lean \
     's/\(P\.returns \[r\]\)\.all \(P\.carriesCall v p/(P.returns [r]).any (P.carriesCall v p/' \
     bash -c 'cd proof && lake build'

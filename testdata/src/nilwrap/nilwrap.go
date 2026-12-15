@@ -126,19 +126,30 @@ func callerG() error {
 	return err
 }
 
-// H: errors.As returning the target. e is an error that err wraps, not err,
-// so wrapAs carries err on one return only, and callerH is silent.
-func wrapAs(err error) error { // want wrapAs:`^sometimes carries p0→r0$`
+// H: errors.As returning the target. e is an error in err's chain, which
+// carries err as errors.Unwrap's result does, so wrapAs carries err on every
+// return.
+func wrapAs(err error) error { // want wrapAs:`^carries p0→r0$`
 	var e *ME
 	if errors.As(err, &e) {
 		return e
 	}
 	return fmt.Errorf("w: %w", err)
 }
-func logH(err error) { log.Println(wrapAs(err)) }
+func logH(err error) { log.Println(wrapAs(err)) } // want logH:`^logs p0$`
 func callerH() error {
 	err := mk()
-	logH(err)
+	logH(err) // want "error is logged by logH"
+	return err
+}
+
+// The same target, logged inline.
+func callerHInline() error {
+	err := mk()
+	var e *ME
+	if errors.As(err, &e) {
+		log.Println(e) // want "error is logged here"
+	}
 	return err
 }
 

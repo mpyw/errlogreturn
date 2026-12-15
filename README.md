@@ -138,6 +138,7 @@ The logged value and the returned value do not have to be the same variable. Any
 | Formatting | `fmt.Errorf("load: %v", err)`, `err.Error()`. The error does not unwrap, but the caller still gets its message |
 | A struct that holds it | `&QueryError{Cause: err}` |
 | A helper that returns it | Any function whose result carries its error argument |
+| The target of `errors.As` | `pe` after `var pe *fs.PathError; errors.As(err, &pe)` |
 | A logger field | `zap.Error(err)`, `slog.Any("err", err)`, `logger.With("err", err)` |
 
 ## Helpers are followed

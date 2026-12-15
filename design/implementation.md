@@ -119,6 +119,8 @@ A summary that says nothing is still exported when a caller without it would gue
 
 A call is judged by its arguments at the call site, before their conversion to `any`. `fmt.Errorf` has no `error` parameter.
 
+**The target of `errors.As` carries the error As is handed.** As fills it with an error in that error's chain, as `errors.Unwrap` returns one. A read of a local variable that nothing was stored in, whose address a call of `errors.As` is handed, visits the call's first argument (`walkerAsCalls`). The may and the must walk share it, so a log of the target inline and a helper that returns it read alike. Reading the target as an error of its own was the version before: `if errors.As(err, &e) { return e }; return fmt.Errorf("w: %w", err)` was `sometimes carries`, and a caller that logged its result and returned `err` was silent ([#62](https://github.com/mpyw/errlogreturn/issues/62)). The Lean model has no `errors.As`.
+
 ### Reporting
 
 - **A helper that logs and also returns is reported inside itself.** A caller that returns the helper's result is not reported again: the call is passed to the walker as `leaf`, and not traced through. A caller that returns its own copy of `err` is still reported, since that is a second handoff.
