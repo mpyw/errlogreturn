@@ -440,6 +440,12 @@ func (x *Index) callClobbers(cc *ssa.CallCommon, root ssa.Value, path []int, def
 	return false
 }
 
+// Same reports whether the paths p and q may name the same place: they are as
+// long, and each step is the same, or an element and a constant index.
+func Same(p, q []int) bool {
+	return len(p) == len(q) && storeOverlap(p, q)
+}
+
 // storeOverlap reports whether a write at path w may touch a read at path r:
 // one path holds the other, where an element step matches any element.
 func storeOverlap(w, r []int) bool {
