@@ -300,6 +300,54 @@ control "the Lean port's flows follow the first edge of a φ-node" proof/ErrLogR
     's/φ\.dst == x && φ\.edges\.any fun e => P\.flowsFrom v p n e\.2/φ.dst == x \&\& (φ.edges.take 1).any fun e => P.flowsFrom v p n e.2/' \
     bash -c 'cd proof && lake build'
 
+# A writer's summary lists the paths below each input that it may write (summaryWrites).
+# TestWritesAgreesWithLean holds that to the model (Writes.lean, stored_sound): a store rooted
+# at an input or at a variable that holds it, a call, a pointer stored in memory, the bound of
+# summaryMaxPaths, and the entry of a writer being summarized, which writes everything below a
+# pointer and nothing below an interface (iface_miss, #68).
+control "a store through a variable that holds an input writes nothing" internal/summary.go \
+    's/alias\[a\] = i\n/_, _ = a, i\n/' \
+    go test -tags leanmodel -count=1 -run TestWritesAgreesWithLean ./internal/leanwalk
+control "a pointer stored in memory is not lost" internal/summary.go \
+    's/\t\t\thit\(v, nil\)\n/\t\t\t_ = v\n/' \
+    go test -tags leanmodel -count=1 -run TestWritesAgreesWithLean ./internal/leanwalk
+control "a call writes nothing below its arguments" internal/summary.go \
+    's/for _, w := range c\.calleeWrites\(in\.Common\(\)\) \{/for _, w := range c.calleeWrites(in.Common())[:0] {/' \
+    go test -tags leanmodel -count=1 -run TestWritesAgreesWithLean ./internal/leanwalk
+control "summaryMaxPaths is 16" internal/summary.go \
+    's/const summaryMaxPaths = 8/const summaryMaxPaths = 16/' \
+    go test -tags leanmodel -count=1 -run TestWritesAgreesWithLean ./internal/leanwalk
+control "a call back into a writer being summarized reads it as writing nothing" internal/summary.go \
+    's/\t\t\ts\.writes\[i\] = \[\]\[\]int\{\{\}\}\n/\t\t\ts.writes[i] = nil\n/' \
+    go test -tags leanmodel -count=1 -run TestWritesAgreesWithLean ./internal/leanwalk
+control "a call back into a writer being summarized writes everything below an interface" internal/summary.go \
+    's/summaryPointer\(in\) && !iface \{/summaryPointer(in) \&\& (iface || !iface) {/' \
+    go test -tags leanmodel -count=1 -run TestWritesAgreesWithLean ./internal/leanwalk
+control "the generator writes no variable that holds a pointer" internal/leanwalk/writes_lean_test.go \
+    's/case n < 88:/case false:/' \
+    go test -tags leanmodel -count=1 -run TestWritesAgreesWithLean ./internal/leanwalk
+control "the generator writes no call of a writer" internal/leanwalk/writes_lean_test.go \
+    's/case n < 69:/case false:/' \
+    go test -tags leanmodel -count=1 -run TestWritesAgreesWithLean ./internal/leanwalk
+control "the extractor reads a type assertion as the interface it asserts" internal/leanwalk/writes_lean_test.go \
+    's/w\.body = append\(w\.body, map\[string\]any\{"op": "cast", "x": id\(in\), "a": id\(in\.X\)\}\)/ids[in] = id(in.X)/' \
+    go test -tags leanmodel -count=1 -run TestWritesAgreesWithLean ./internal/leanwalk
+control --lean "the Lean model's writes leave out the scan" proof/Main.lean \
+    's/\("writes", toJson \(\(List\.range F\.inputs\.length\)\.map fun k => S\.stored g k\)\)/("writes", toJson ((List.range F.inputs.length).map fun k => (F.rootedPart k ++ F.aliasPart k).foldl addPath []))/' \
+    go test -tags leanmodel -count=1 -run TestWritesAgreesWithLean ./internal/leanwalk
+# The proofs state the writes rule (writes_sound). A port that drops a lost pointer, reads a
+# variable that holds an input without its load, or proves the rule with a φ-node of pointers,
+# fails them before the test runs.
+control "the Lean port drops a pointer stored in memory" proof/ErrLogReturn/Writes.lean \
+    's/\| \.store a \(some w\) => if F\.aliasAddr a \|\| F\.isIface w then \[\] else F\.hit j w \[\]/| .store a (some w) => if F.aliasAddr a || F.isIface w then [] else []/' \
+    bash -c 'cd proof && lake build'
+control "the Lean port keeps the load of a variable that holds an input" proof/ErrLogReturn/Writes.lean \
+    's/path\.head\? == some derefStep then\n    \[path\.tail\]/path.head? == some derefStep then\n    [path]/' \
+    bash -c 'cd proof && lake build'
+control "the Lean port takes a φ-node of pointers to be sound" proof/ErrLogReturn/Writes.lean \
+    's/def Writer\.soundB \(F : Writer\) : Bool := F\.noPhiB && /def Writer.soundB (F : Writer) : Bool := /' \
+    bash -c 'cd proof && lake build'
+
 echo
 if [ "$ran" -eq 0 ]; then
     echo "no control ran in shard $shard" >&2

@@ -2,7 +2,9 @@ import ErrLogReturn
 
 -- verify.sh reads what these print: each theorem may rest only on Lean's
 -- standard axioms, so none of them is proved with sorry.
+#print axioms ErrLogReturn.addPath_covers
 #print axioms ErrLogReturn.afterWorld_wf
+#print axioms ErrLogReturn.alias_miss
 #print axioms ErrLogReturn.allPaths_logged
 #print axioms ErrLogReturn.allPaths_mono
 #print axioms ErrLogReturn.allPaths_run
@@ -21,6 +23,10 @@ import ErrLogReturn
 #print axioms ErrLogReturn.composeWorld_memo
 #print axioms ErrLogReturn.composeWorld_wf
 #print axioms ErrLogReturn.countWalks_spec
+#print axioms ErrLogReturn.Covers.append
+#print axioms ErrLogReturn.Covers.of_matches
+#print axioms ErrLogReturn.Covers.of_prefix
+#print axioms ErrLogReturn.Covers.prepend
 #print axioms ErrLogReturn.cval_head0
 #print axioms ErrLogReturn.cval_head5
 #print axioms ErrLogReturn.cval_other
@@ -34,6 +40,7 @@ import ErrLogReturn
 #print axioms ErrLogReturn.find_phi_dst
 #print axioms ErrLogReturn.find_phi_none
 #print axioms ErrLogReturn.flowsFrom_of_valR
+#print axioms ErrLogReturn.foldl_addPath_covers
 #print axioms ErrLogReturn.foldl_count_ge
 #print axioms ErrLogReturn.fresh_new
 #print axioms ErrLogReturn.ge8
@@ -43,6 +50,8 @@ import ErrLogReturn
 #print axioms ErrLogReturn.identity_misses
 #print axioms ErrLogReturn.identity_misses_after
 #print axioms ErrLogReturn.identity_silent
+#print axioms ErrLogReturn.iface_miss
+#print axioms ErrLogReturn.ifaceStore_miss
 #print axioms ErrLogReturn.inPlace_flows_a
 #print axioms ErrLogReturn.inPlace_flows_b
 #print axioms ErrLogReturn.inPlace_miss
@@ -51,6 +60,7 @@ import ErrLogReturn
 #print axioms ErrLogReturn.Instr.callOf_isCall
 #print axioms ErrLogReturn.iterR_reach
 #print axioms ErrLogReturn.iterR_sub
+#print axioms ErrLogReturn.kStep_ne_deref
 #print axioms ErrLogReturn.logPick_value
 #print axioms ErrLogReturn.logsBy_paths
 #print axioms ErrLogReturn.logsFrom_mem
@@ -63,6 +73,12 @@ import ErrLogReturn
 #print axioms ErrLogReturn.loopWorld_wf
 #print axioms ErrLogReturn.lt4
 #print axioms ErrLogReturn.lt8
+#print axioms ErrLogReturn.Matches.append
+#print axioms ErrLogReturn.Matches.nil_left
+#print axioms ErrLogReturn.Matches.nil_right
+#print axioms ErrLogReturn.Matches.refl
+#print axioms ErrLogReturn.Matches.split
+#print axioms ErrLogReturn.Matches.step
 #print axioms ErrLogReturn.may_unsound
 #print axioms ErrLogReturn.mem_reports
 #print axioms ErrLogReturn.Memo.add_le
@@ -92,6 +108,7 @@ import ErrLogReturn
 #print axioms ErrLogReturn.operand_fresh
 #print axioms ErrLogReturn.order_matters
 #print axioms ErrLogReturn.orderWorld_wf
+#print axioms ErrLogReturn.phi_miss
 #print axioms ErrLogReturn.Phi.edge_mem
 #print axioms ErrLogReturn.phiAny_phiOf
 #print axioms ErrLogReturn.phiOf_defs
@@ -164,6 +181,7 @@ import ErrLogReturn
 #print axioms ErrLogReturn.suffix_head
 #print axioms ErrLogReturn.suffix_tail
 #print axioms ErrLogReturn.swap_unsound
+#print axioms ErrLogReturn.swap_writes_a
 #print axioms ErrLogReturn.Sys.analyze_post
 #print axioms ErrLogReturn.Sys.analyze_sound
 #print axioms ErrLogReturn.Sys.F_carries
@@ -213,3 +231,15 @@ import ErrLogReturn
 #print axioms ErrLogReturn.WF.val_ret
 #print axioms ErrLogReturn.wfB_sound
 #print axioms ErrLogReturn.withinBudgetB_sound
+#print axioms ErrLogReturn.Writer.add_alias
+#print axioms ErrLogReturn.Writer.add_input
+#print axioms ErrLogReturn.Writer.alloc_of_isAlloc
+#print axioms ErrLogReturn.Writer.locStep_spec
+#print axioms ErrLogReturn.Writer.ok
+#print axioms ErrLogReturn.Writer.Ok.ptr_input
+#print axioms ErrLogReturn.Writer.Ok.ptr_named
+#print axioms ErrLogReturn.Writer.Ok.ptr_var
+#print axioms ErrLogReturn.Writer.Ptr.input_lt
+#print axioms ErrLogReturn.Writer.writesBy_covers
+#print axioms ErrLogReturn.WSys.stored_sound
+#print axioms ErrLogReturn.WSys.writes_sound

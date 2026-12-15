@@ -15,6 +15,12 @@ in the other order, and `optFix` says that the assumed summary `opt` is one that
 rules would say; `flowsFix` says that `flowsAll` is closed under the rule, which `flowsAll_sound`
 needs, and `carriesSound` that no log reads a call result that the must rule counts (#62).
 
+`writes` takes the `funcs` of a system of writers, each a `body` of memory instructions, its
+`inputs` and which of them are `ifaces`. It answers, for each input of each, the paths that the
+analyzer's summary says the writer may write (`WSys.stored`), and which parts of the rule add a path
+(`kinds`). `fix` says that the stored table is closed under the rule, and `sound` gives the checks
+of `Writer.soundB` for each writer; `WSys.stored_sound` needs both.
+
 `walk` takes a `prog` and answers what the analyzer should report on it, which log calls
 have a run that logs and returns one value, which the rejected φ-expanding rule would
 report, which the rejected rule that matches SSA values alone (`naive`) would, and which the
@@ -208,12 +214,76 @@ def sys (j : Json) : Except String Json := do
             ("wrongArg", toJson (S.F (fun h _ => view h 0) g k)),
             ("noResult", toJson (S.noResultLogs view g k))]))]))]
 
+def parseMInstr (j : Json) : Except String MInstr := do
+  let op ← j.getObjValAs? String "op"
+  let x := fun (k : String) => (j.getObjValAs? Nat k : Except String Nat)
+  match op with
+  | "alloc" => return .alloc (← x "x")
+  | "global" => return .global (← x "x")
+  | "field" => return .field (← x "x") (← x "a") (← x "f")
+  | "index" =>
+    let k ← match j.getObjVal? "k" with
+      | .ok k => if k.isNull then pure none else some <$> Lean.fromJson? k
+      | .error _ => pure none
+    return .index (← x "x") (← x "a") k
+  | "load" => return .load (← x "x") (← x "a")
+  | "cast" => return .cast (← x "x") (← x "a")
+  | "phi" => return .phi (← x "x") (← j.getObjValAs? (List Nat) "ops")
+  | "store" =>
+    let v ← match j.getObjVal? "v" with
+      | .ok v => if v.isNull then pure none else some <$> Lean.fromJson? v
+      | .error _ => pure none
+    return .store (← x "a") v
+  | "call" => return .call (← x "h") (← j.getObjValAs? (List Nat) "args")
+  | other => throw s!"unknown memory instruction {other}"
+
+def parseWriter (j : Json) : Except String Writer := do
+  return {
+    body := ← (← j.getObjValAs? (List Json) "body").mapM parseMInstr
+    inputs := ← j.getObjValAs? (List Nat) "inputs"
+    ifaces := ← j.getObjValAs? (List Bool) "ifaces" }
+
+/-- What a system of writers writes: `WSys.stored`, and which parts of the rule add a path to each
+input: a store rooted at it, a store through a variable that holds it, a store of it (`lose`), a call,
+and whether the bound of `summaryMaxPaths` made it everything. -/
+def writes (j : Json) : Except String Json := do
+  let S : WSys ← (← j.getObjValAs? (List Json) "funcs").mapM parseWriter
+  match S.zipIdx.findSome? fun (F, i) => F.wfError.map fun why => (i, why) with
+  | some (i, why) =>
+    return Json.mkObj [("wellFormed", toJson false), ("why", toJson s!"writer {i}: {why}")]
+  | none =>
+    return Json.mkObj [
+      ("wellFormed", toJson true),
+      ("fix", toJson S.writesFixB),
+      ("funcs", toJson ((List.range S.length).map fun g =>
+        match S[g]? with
+        | none => Json.null
+        | some F =>
+          let lose := fun k => F.scanPart (fun _ _ => []) k
+          Json.mkObj [
+            ("noPhi", toJson F.noPhiB),
+            ("aliasOk", toJson F.aliasOkB),
+            ("ifaceOk", toJson F.ifaceOkB),
+            ("writes", toJson ((List.range F.inputs.length).map fun k => S.stored g k)),
+            ("kinds", toJson ((List.range F.inputs.length).map fun k =>
+              -- A path the rule adds reading either entry a callee may have had when it was
+              -- read: complete, or being summarized. With no empty path among them, a table
+              -- that is the empty path alone is the bound of summaryMaxPaths.
+              let all := F.contribs (fun h k => S.inProgress h k ++ S.stored h k) k
+              Json.mkObj [
+                ("rooted", toJson !(F.rootedPart k).isEmpty),
+                ("alias", toJson !(F.aliasPart k).isEmpty),
+                ("lose", toJson !(lose k).isEmpty),
+                ("call", toJson (F.scanPart S.stored k != lose k)),
+                ("collapsed", toJson (S.stored g k == [[]] && !all.contains []))]))]))]
+
 def handle (line : String) : Json :=
   match (do
     let j ← Json.parse line
     match ← j.getObjValAs? String "fn" with
     | "walk" => walk j
     | "sys" => sys j
+    | "writes" => writes j
     | other => throw s!"unknown function {other}" : Except String Json) with
   | .ok r => r
   | .error e => Json.mkObj [("error", toJson e)]
