@@ -276,6 +276,7 @@ type writesAnswerFunc struct {
 	NoPhi   bool          `json:"noPhi"`
 	AliasOk bool          `json:"aliasOk"`
 	IfaceOk bool          `json:"ifaceOk"`
+	Sound   bool          `json:"sound"`
 	Writes  [][][]int     `json:"writes"`
 	Kinds   []writesKinds `json:"kinds"`
 }
@@ -604,12 +605,12 @@ var writesFloorMins = map[string]int{
 	// Calls, and the order the analyzer meets the writers in.
 	"writers that call themselves":     500,
 	"writers that call another writer": 550,
-	// Where the proof applies, and each world where the analyzer misses a write (#68).
+	// Where the proof applies, and the worlds where the analyzer misses a write (#68).
 	"clusters whose stored table is closed":                                600,
 	"writers that stored_sound covers":                                     600,
 	"clusters whose stored table is not closed (iface_miss)":               25,
-	"writers with a φ-node of pointers (phi_miss)":                         700,
-	"writers with a variable that holds two values (alias_miss)":           190,
+	"writers with a φ-node of pointers":                                    700,
+	"writers with a variable stored two values (alias_miss, cursor_miss)":  190,
 	"writers with an interface stored in a local struct (ifaceStore_miss)": 100,
 }
 
@@ -622,15 +623,15 @@ func (f floorCounts) addWrites(c *writesCluster) {
 	}
 	for _, w := range c.writers {
 		if !w.model.NoPhi {
-			f["writers with a φ-node of pointers (phi_miss)"]++
+			f["writers with a φ-node of pointers"]++
 		}
 		if !w.model.AliasOk {
-			f["writers with a variable that holds two values (alias_miss)"]++
+			f["writers with a variable stored two values (alias_miss, cursor_miss)"]++
 		}
 		if !w.model.IfaceOk {
 			f["writers with an interface stored in a local struct (ifaceStore_miss)"]++
 		}
-		if w.model.NoPhi && w.model.AliasOk && w.model.IfaceOk && c.answer.Fix {
+		if w.model.Sound && c.answer.Fix {
 			f["writers that stored_sound covers"]++
 		}
 		if slices.Contains(w.callees, w.number) {

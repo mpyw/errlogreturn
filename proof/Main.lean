@@ -18,8 +18,9 @@ needs, and `carriesSound` that no log reads a call result that the must rule cou
 `writes` takes the `funcs` of a system of writers, each a `body` of memory instructions, its
 `inputs` and which of them are `ifaces`. It answers, for each input of each, the paths that the
 analyzer's summary says the writer may write (`WSys.stored`), and which parts of the rule add a path
-(`kinds`). `fix` says that the stored table is closed under the rule, and `sound` gives the checks
-of `Writer.soundB` for each writer; `WSys.stored_sound` needs both.
+(`kinds`). `fix` says that the stored table is closed under the rule, `sound` gives the check
+of `Writer.soundB` for each writer, which `WSys.stored_sound` needs with `fix`, and `noPhi`,
+`aliasOk` and `ifaceOk` give parts of it, which the test counts.
 
 `walk` takes a `prog` and answers what the analyzer should report on it, which log calls
 have a run that logs and returns one value, which the rejected φ-expanding rule would
@@ -270,6 +271,7 @@ def writes (j : Json) : Except String Json := do
             ("noPhi", toJson F.noPhiB),
             ("aliasOk", toJson F.aliasOkB),
             ("ifaceOk", toJson F.ifaceOkB),
+            ("sound", toJson F.soundB),
             ("writes", toJson ((List.range F.inputs.length).map fun k => S.stored g k)),
             ("kinds", toJson ((List.range F.inputs.length).map fun k =>
               -- A path the rule adds reading either entry a callee may have had when it was
