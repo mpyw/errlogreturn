@@ -30,6 +30,12 @@ import ErrLogReturn
 #print axioms ErrLogReturn.cval_head0
 #print axioms ErrLogReturn.cval_head5
 #print axioms ErrLogReturn.cval_other
+#print axioms ErrLogReturn.dead_cval_other
+#print axioms ErrLogReturn.dead_inv
+#print axioms ErrLogReturn.dead_noStep_silent
+#print axioms ErrLogReturn.dead_silent
+#print axioms ErrLogReturn.dead_some
+#print axioms ErrLogReturn.dead_succ
 #print axioms ErrLogReturn.defBlock_spec
 #print axioms ErrLogReturn.definedAt_spec
 #print axioms ErrLogReturn.doubleWorld_reported
@@ -72,6 +78,7 @@ import ErrLogReturn
 #print axioms ErrLogReturn.loopWorld_silent
 #print axioms ErrLogReturn.loopWorld_wf
 #print axioms ErrLogReturn.lt4
+#print axioms ErrLogReturn.lt6
 #print axioms ErrLogReturn.lt8
 #print axioms ErrLogReturn.Matches.append
 #print axioms ErrLogReturn.Matches.nil_left

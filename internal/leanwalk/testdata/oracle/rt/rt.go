@@ -51,8 +51,6 @@ type Report struct {
 	// Pairs are the log calls and returns, by line, such that some run logged
 	// an error at the log call and then returned it at the return.
 	Pairs [][2]int `json:"pairs"`
-	// Reached are the lines of the log calls that some run reached.
-	Reached []int `json:"reached"`
 	// Logged and Returned count, for each input, the runs that logged it
 	// somewhere, a callee included, and that returned it.
 	Logged   []int `json:"logged"`
@@ -151,7 +149,6 @@ func runOne(r *run, d Driver) (wasCut bool) {
 func Explore(fn string, d Driver, limit int) Report {
 	rep := Report{Fn: fn, Logged: make([]int, d.Inputs), Returned: make([]int, d.Inputs)}
 	pairs := make(map[[2]int]bool)
-	reached := make(map[int]bool)
 	stack := [][]int{nil}
 	for len(stack) > 0 {
 		script := stack[len(stack)-1]
@@ -173,7 +170,6 @@ func Explore(fn string, d Driver, limit int) Report {
 		}
 		rep.Runs++
 		for _, l := range r.logs {
-			reached[l.line] = true
 			if l.id != 0 && l.id == r.ret.id {
 				pairs[[2]int{l.line, r.ret.line}] = true
 			}
@@ -190,10 +186,6 @@ func Explore(fn string, d Driver, limit int) Report {
 	for p := range pairs {
 		rep.Pairs = append(rep.Pairs, p)
 	}
-	for l := range reached {
-		rep.Reached = append(rep.Reached, l)
-	}
-	slices.Sort(rep.Reached)
 	slices.SortFunc(rep.Pairs, func(a, b [2]int) int {
 		if a[0] != b[0] {
 			return a[0] - b[0]

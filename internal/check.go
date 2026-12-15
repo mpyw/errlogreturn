@@ -120,7 +120,7 @@ func (c *checker) checkFile(name string) (*ast.File, bool) {
 // value defined in one of them is not the value that was logged.
 func (c *checker) checkReturned(fn *ssa.Function, b *ssa.BasicBlock, i int, u sinkUse) *ssa.Return {
 	logAt := b.Instrs[i]
-	known := checkConditions(b)
+	known, _ := checkConditions(b)
 	if u.deferred {
 		u.values = c.checkUncleared(logAt, u.values)
 		if len(u.values) == 0 {
@@ -1216,8 +1216,10 @@ func checkIsNil(v ssa.Value) bool {
 }
 
 // checkLive lists the blocks of fn that can run: those reached from the entry
-// without taking a branch whose condition is a constant the other way. Code
-// under if debug, with debug a false constant, never runs.
+// without taking a branch whose condition is a constant the other way, and
+// not under branches whose conditions contradict (checkConditions). Code
+// under if debug, with debug a false constant, never runs. Nor does the body
+// of if i >= 3 in a loop that runs while i < 3.
 func checkLive(fn *ssa.Function) map[*ssa.BasicBlock]bool {
 	live := make(map[*ssa.BasicBlock]bool)
 	if len(fn.Blocks) == 0 {
@@ -1233,6 +1235,11 @@ func checkLive(fn *ssa.Function) map[*ssa.BasicBlock]bool {
 				live[s] = true
 				stack = append(stack, s)
 			}
+		}
+	}
+	for b := range live {
+		if _, ok := checkConditions(b); !ok {
+			delete(live, b)
 		}
 	}
 	// A function's recover block is entered by a panic, not by an edge.
@@ -1326,9 +1333,11 @@ const checkMaxSteps = 1 << 12
 
 // checkConditions lists the conditions decided at b by the branches it sits
 // under: a block reached only from one edge of a branch, and dominating b,
-// fixes that branch's condition.
-func checkConditions(b *ssa.BasicBlock) map[ssa.Value]bool {
+// fixes that branch's condition. It reports false when they contradict, as
+// i < 3 and i >= 3 do: then b never runs.
+func checkConditions(b *ssa.BasicBlock) (map[ssa.Value]bool, bool) {
 	known := make(map[ssa.Value]bool)
+	k := cond.KnownFrom(nil)
 	for d := b; d != nil; d = d.Idom() {
 		if len(d.Preds) != 1 {
 			continue
@@ -1338,9 +1347,14 @@ func checkConditions(b *ssa.BasicBlock) map[ssa.Value]bool {
 		if !ok || p.Succs[0] == p.Succs[1] {
 			continue
 		}
+		taken := d == p.Succs[0]
+		if v, ok := cond.Eval(iff.Cond, nil, k, 0); ok && v != taken {
+			return known, false
+		}
 		if _, ok := known[iff.Cond]; !ok {
-			known[iff.Cond] = d == p.Succs[0]
+			known[iff.Cond] = taken
+			k.Decide(iff.Cond, taken, nil)
 		}
 	}
-	return known
+	return known, true
 }

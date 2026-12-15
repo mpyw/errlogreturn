@@ -317,6 +317,24 @@ return err
 
 ```go
 err := load()
+for i := start; i < 3; i++ {
+	if i >= 3 {
+		slog.Error("failed", "err", err)
+		break
+	}
+}
+return err
+```
+
+</td>
+<td>✅</td>
+<td>The loop runs only while <code>i < 3</code>, so the log never runs</td>
+</tr>
+<tr>
+<td>
+
+```go
+err := load()
 slog.Error("failed", "err", err)
 return ErrNotFound
 ```

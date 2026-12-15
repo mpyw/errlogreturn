@@ -24,7 +24,8 @@ error and does not match (`checkShares`, the `fresh` argument).
 Each name below says which Go code it follows. The model has no condition the walk
 decides, and no wrapper call, so `checkWalk.seen` and `walkerFromCall` have nothing to do
 here. The walk follows both edges of a branch even where a counter decides one, except the
-loop exits that `Prog.exits` drops.
+loop exits that `Prog.exits` drops. A log call in a block whose branches compare a counter in
+ways that contradict is no site of the walk (`Prog.liveSites`, `checkLive`): no run reaches it.
 -/
 
 namespace ErrLogReturn
@@ -138,9 +139,14 @@ def Prog.sites (P : Prog) : List (BlockId × Nat × ValId) :=
     | none => []
     | some blk => (logsFrom 0 blk.body).map fun (i, a) => (b, i, a)
 
-/-- What the analyzer reports: the log calls that have a report. -/
+/-- The log calls that can run: those in a block whose branches do not contradict
+(`checkLive`, `Prog.dead`). -/
+def Prog.liveSites (P : Prog) : List (BlockId × Nat × ValId) :=
+  P.sites.filter fun (b, _, _) => !P.dead b
+
+/-- What the analyzer reports: the log calls that can run and have a report. -/
 def Prog.reportsWith (P : Prog) (fresh exits : Bool) : List Report :=
-  P.sites.filterMap fun (b, i, v) => P.reportWith fresh exits b i v
+  P.liveSites.filterMap fun (b, i, v) => P.reportWith fresh exits b i v
 
 def Prog.report (P : Prog) := P.reportWith true true
 def Prog.reports (P : Prog) := P.reportsWith true true
@@ -161,7 +167,7 @@ def Prog.reportWithin (P : Prog) (budget : Nat) (b i : Nat) (v : ValId) : Option
   P.reportIn true ((P.walksIn (P.exits b) b P.n []).take budget) b i v
 
 def Prog.reportsWithin (P : Prog) (budget : Nat) : List Report :=
-  P.sites.filterMap fun (b, i, v) => P.reportWithin budget b i v
+  P.liveSites.filterMap fun (b, i, v) => P.reportWithin budget b i v
 
 /-- The blocks the walk of the log call in block `b` enters: one for each path prefix. -/
 def Prog.cost (P : Prog) (b : BlockId) : Nat := (P.walksIn (P.exits b) b P.n []).length
@@ -223,7 +229,7 @@ def Prog.expandHands (P : Prog) (b : BlockId) (ex : List ValId) (steps : List Bl
     | none => false
 
 def Prog.expandReports (P : Prog) : List (BlockId × Nat) :=
-  (P.sites.filter fun (b, _, v) =>
+  (P.liveSites.filter fun (b, _, v) =>
     (P.walks b P.n []).any (P.expandHands b (P.expanded (P.n + 1) [v]))).map fun (b, i, _) => (b, i)
 
 /-! The second rule read the operand of a resolved φ-node under the resolutions of the whole walk,
@@ -237,7 +243,7 @@ def Prog.resolvedRef (P : Prog) (τ : List BlockId) (x : ValId) : Option (ValId 
 
 /-- The log calls that the rule that reads by reference reports. -/
 def Prog.refReports (P : Prog) : List (BlockId × Nat) :=
-  (P.sites.filter fun (b, _, v) => (P.walks b P.n []).any fun steps =>
+  (P.liveSites.filter fun (b, _, v) => (P.walks b P.n []).any fun steps =>
     match P.returns (steps ++ [b]) with
     | none => false
     | some w =>

@@ -202,6 +202,11 @@ control "the generator writes no counted loop" internal/leanwalk/gen_test.go \
 control --lean "the Lean model reports with the rejected rule that takes every exit of a loop" proof/Main.lean \
     's/\("reports", toJson \(P\.reports\.map/("reports", toJson ((P.reportsWith true false).map/' \
     go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+# A log call under branches whose comparisons of a counter contradict never runs, and is not
+# reported (checkConditions, Prog.dead, #70).
+control "a log call under contradicting comparisons of a counter is a log site" internal/check.go \
+    's/if _, ok := checkConditions\(b\); !ok \{/if _, ok := checkConditions(b); false \&\& !ok {/' \
+    go test -count=1 -run '^TestAnalyzer$' .
 # The proofs state the rule's reading of a retry loop. A port that reads the last value of
 # the counter wrong fails them, before the differential test runs.
 control "the Lean port keeps an exit whatever the guard says on the last attempt" proof/ErrLogReturn/Loop.lean \

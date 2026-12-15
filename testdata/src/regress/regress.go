@@ -2468,3 +2468,59 @@ func swapStored(more func() bool) error {
 	}
 	return p.err
 }
+
+// ===== A branch the loop condition rules out (#70) =====
+
+// The loop runs only while i < 3, so the log never runs.
+func deadGuard(start int) error {
+	err := do()
+	for i := start; i < 3; i++ {
+		if i >= 3 {
+			log.Println(err)
+			break
+		}
+	}
+	return err
+}
+
+// The loop runs only while i != 0, so the else never runs.
+func deadElse(start int) error {
+	err := do()
+	for i := start; i != 0; i++ {
+		if i != 0 {
+			continue
+		} else {
+			log.Println(err)
+			break
+		}
+	}
+	return err
+}
+
+// i == 2 is in the range the loop runs on.
+func liveGuard(start int) error {
+	err := do()
+	for i := start; i < 3; i++ {
+		if i >= 2 {
+			log.Println(err) // want `error is logged here`
+			break
+		}
+	}
+	return err
+}
+
+// Both branches return, so the step never runs and both tests read start:
+// the else needs start < 4 and start > 3.
+func deadNoStep(start int) error {
+	err := do()
+	for i := start; i < 4; i-- {
+		if i <= 3 {
+			return nil
+		} else {
+			log.Println(err)
+			return err
+		}
+	}
+	return err
+}
+

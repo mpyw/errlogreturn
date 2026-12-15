@@ -258,7 +258,7 @@ theorem reportsWithin_eq {B : Nat} (h : P.withinBudget B = true) :
   intro s hs
   obtain ⟨b, i, v⟩ := s
   have hc : P.cost b ≤ B := by
-    have := (List.all_eq_true.mp h) (b, i, v) hs
+    have := (List.all_eq_true.mp h) (b, i, v) (List.mem_filter.mp hs).1
     simpa using this
   show P.reportWithin B b i v = P.reportWith true true b i v
   unfold Prog.reportWithin Prog.reportWith

@@ -8,8 +8,8 @@ cycles: a loop is a path from a block back to one it has entered.
 A value here is an error. A call makes a fresh one every time it runs, a φ-node holds one
 of its operands, and a log call and a return read one. Most conditions are opaque: both
 edges of a branch can be taken. A counter, a number that a loop head steps by a constant,
-decides the branch that compares it with a constant (`Cond`), and the loop-exit rule reads
-those.
+decides the branch that compares it with a constant (`Cond`). The loop-exit rule reads
+those, and so does the rule that a block under comparisons that contradict never runs.
 
 Since a call in a loop runs again, its name is not the identity of the error it returns.
 The identity of an error at run time is the call and the point of the run where it ran
@@ -78,14 +78,17 @@ def CmpOp.negate : CmpOp → CmpOp
   | .ge => .lt
 
 /-- The condition of a block that branches. Its operands are counters, which are numbers,
-not errors, so they have names of their own (`Counter.dst`). -/
+not errors, so they have names of their own (`Counter.dst`). A loop whose step never runs has
+no counter: its test reads the number the counter starts from, which has a name of its own and
+is no block's counter. -/
 inductive Cond where
   /-- A condition nothing in the program decides. -/
   | opaque
   /-- A condition computed from the counter `x` that the loop rule cannot read, such as
   `i%2 == 0`. A run takes either edge. -/
   | hard (x : ValId)
-  /-- The counter `x` compared with the constant `k`: `x op k` is the branch's `yes`. -/
+  /-- The counter `x`, or the number a counter starts from, compared with the constant `k`:
+  `x op k` is the branch's `yes`. -/
   | cmp (x : ValId) (op : CmpOp) (k : Int)
   /-- The error `x` compared with `nil`, as `x == nil` when `yesIsNil` and as `x != nil`
   when not. It is not a counter, so the loop rule does not read it; the summary of a function

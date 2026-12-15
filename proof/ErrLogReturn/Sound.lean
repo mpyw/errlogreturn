@@ -244,6 +244,7 @@ theorem mem_reports {r : Report} (hr : r ∈ P.reports) :
   unfold Prog.reports Prog.reportsWith at hr
   rw [List.mem_filterMap] at hr
   obtain ⟨⟨b, i, v⟩, hs, hrep⟩ := hr
+  have hs := (List.mem_filter.mp hs).1
   unfold Prog.reportWith Prog.reportIn at hrep
   obtain ⟨steps, hsteps, hf⟩ := List.exists_of_findSome?_eq_some hrep
   simp only [Option.map_eq_some_iff] at hf

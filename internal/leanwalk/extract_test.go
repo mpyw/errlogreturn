@@ -150,9 +150,10 @@ func extractFuncIn(fset *token.FileSet, fn *ssa.Function, base int) (ex extracte
 		ids[v] = next
 		next++
 	}
-	// counters are the numeric φ-nodes. They are numbers, not errors, and have
-	// ids of their own.
-	counters := make(map[*ssa.Phi]int)
+	// counters are the numeric φ-nodes and the parameters a counter starts
+	// from. They are numbers, not errors, and have ids of their own. A loop
+	// whose step never runs has no φ-node: its test reads the parameter.
+	counters := make(map[ssa.Value]int)
 	for _, p := range fn.Params {
 		switch {
 		case extractIsError(p.Type()):
@@ -160,6 +161,8 @@ func extractFuncIn(fset *token.FileSet, fn *ssa.Function, base int) (ex extracte
 			ex.inputs = append(ex.inputs, ids[p])
 		case extractIsInt(p.Type()) && extractIsStart(p):
 			// The number a counter starts from: not an error, and no constant.
+			counters[p] = next
+			next++
 		default:
 			fail("parameter %s is not an error", p.Name())
 		}
@@ -169,7 +172,7 @@ func extractFuncIn(fset *token.FileSet, fn *ssa.Function, base int) (ex extracte
 			switch in := in.(type) {
 			case *ssa.Phi:
 				if extractIsInt(in.Type()) {
-					counters[in] = next
+					counters[ssa.Value(in)] = next
 					next++
 					continue
 				}
@@ -210,7 +213,7 @@ func extractFuncIn(fset *token.FileSet, fn *ssa.Function, base int) (ex extracte
 				if len(in.Edges) != len(b.Preds) {
 					fail("a φ-node has %d edges for %d predecessors", len(in.Edges), len(b.Preds))
 				}
-				if id, ok := counters[in]; ok {
+				if id, ok := counters[ssa.Value(in)]; ok {
 					blk.Counters = append(blk.Counters, extractCounterOf(in, id, b, number, fail))
 					continue
 				}
@@ -353,12 +356,12 @@ func extractLinear(v ssa.Value) (base ssa.Value, off int64, ok bool) {
 
 // extractCond reads the condition of a branch. A comparison of an error with nil is
 // {"nil": [error, yesIsNil]}, whatever the error is: the model reads it only when the error
-// is an input. A comparison of a counter, plus a constant,
-// with a constant is {"cmp": [counter, op, k]}. A comparison of arithmetic on a counter, such
+// is an input. A comparison of a counter, or of the parameter a counter starts from, plus a
+// constant, with a constant is {"cmp": [counter, op, k]}. A comparison of arithmetic on a counter, such
 // as i%2 == 0, is {"hard": counter}: the rule reads that it uses the counter and not its
 // value. A condition that does not use a counter is nothing the model reads. Any other
 // use of a counter is a shape the model does not have, and fails.
-func extractCond(cond ssa.Value, counters map[*ssa.Phi]int, ids map[ssa.Value]int, fail func(string, ...any)) map[string]any {
+func extractCond(cond ssa.Value, counters map[ssa.Value]int, ids map[ssa.Value]int, fail func(string, ...any)) map[string]any {
 	if c := extractNil(cond, ids); c != nil {
 		return c
 	}
@@ -378,16 +381,13 @@ func extractCond(cond ssa.Value, counters map[*ssa.Phi]int, ids map[ssa.Value]in
 	}
 	lb, lo, _ := extractLinear(cmp.X)
 	rb, ro, _ := extractLinear(cmp.Y)
-	lphi, lIsPhi := lb.(*ssa.Phi)
-	rphi, rIsPhi := rb.(*ssa.Phi)
-	lIsPhi = lIsPhi && counters[lphi] != 0
-	rIsPhi = rIsPhi && counters[rphi] != 0
+	l, r := counters[lb], counters[rb]
 	switch {
-	case lIsPhi && rb == nil:
-		return map[string]any{"cmp": []any{counters[lphi], op, ro - lo}}
-	case rIsPhi && lb == nil:
-		return map[string]any{"cmp": []any{counters[rphi], flip[op], lo - ro}}
-	case lIsPhi || rIsPhi:
+	case l != 0 && rb == nil:
+		return map[string]any{"cmp": []any{l, op, ro - lo}}
+	case r != 0 && lb == nil:
+		return map[string]any{"cmp": []any{r, flip[op], lo - ro}}
+	case l != 0 || r != 0:
 		fail("a comparison of a counter with something that is not a constant")
 	}
 	return map[string]any{"hard": counters[reads]}
@@ -420,9 +420,9 @@ func extractNil(cond ssa.Value, ids map[ssa.Value]int) map[string]any {
 }
 
 // extractReads returns a counter that v is computed from, through arithmetic and comparisons.
-func extractReads(v ssa.Value, counters map[*ssa.Phi]int, seen map[ssa.Value]bool) *ssa.Phi {
-	if phi, ok := v.(*ssa.Phi); ok && counters[phi] != 0 {
-		return phi
+func extractReads(v ssa.Value, counters map[ssa.Value]int, seen map[ssa.Value]bool) ssa.Value {
+	if counters[v] != 0 {
+		return v
 	}
 	if seen[v] {
 		return nil
