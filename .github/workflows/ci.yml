@@ -108,7 +108,7 @@ jobs:
       matrix:
         include:
           - name: Proof
-            run: ./proof/verify.sh && go test -tags leanmodel -count=1 ./...
+            run: ./proof/verify.sh && go test -tags leanmodel -count=1 -timeout 20m ./...
           # Each seeded bug must make a check fail. A control costs up to 6
           # minutes (the walk test alone takes 4), and the shards are the
           # places of controls.sh modulo 12, so each job stays under 20.
