@@ -16,6 +16,11 @@
 // helper's summary says the parameter is logged, and the model must say the same.
 // ELR_LEAN_SUMMARIES says how many helpers there are.
 //
+// A third, TestWritesAgreesWithLean, does the same for the summary of what a function
+// writes (summaryWrites, proof/ErrLogReturn/Writes.lean). It reads the analyzer's summary off
+// the fact the analyzer exports, and the model's off WSys.stored, and the paths below each
+// parameter must be the same. ELR_LEAN_WRITERS says how many writers there are.
+//
 // The functions have loops. Most run on a condition that nothing decides; some run a
 // counter from a parameter to a constant, and an if in them may test the counter,
 // which is what the loop-exit rule reads (proof/ErrLogReturn/Loop.lean). The comparison
