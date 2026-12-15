@@ -44,6 +44,8 @@ type extractBlock struct {
 }
 
 // extractProg is the model's program.
+//
+//declscope:shared // summary_test.go reads whether a helper keeps a call result
 type extractProg struct {
 	Blocks []extractBlock `json:"blocks"`
 }
@@ -96,7 +98,7 @@ func extractFunc(fset *token.FileSet, fn *ssa.Function) (ex extracted, err error
 // extractFuncIn translates fn as a function of a cluster whose first helper is numbered base in
 // the package: the helpers it calls are numbered from 0 in the model's system.
 //
-//declscope:shared // summary_lean_test.go extracts each helper of a cluster
+//declscope:shared // summary_test.go extracts each helper of a cluster
 func extractFuncIn(fset *token.FileSet, fn *ssa.Function, base int) (ex extracted, err error) {
 	fail := func(format string, args ...any) {
 		panic(extractError{fn, fmt.Sprintf(format, args...)})

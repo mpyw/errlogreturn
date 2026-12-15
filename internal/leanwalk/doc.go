@@ -31,7 +31,8 @@
 // (reportsWithin_eq).
 //
 // The walk test and the summary test each end with a subtest, MatchesRuns, which is the
-// oracle (oracle_test.go). The model's theorems hold for its semantics of a program, where a
+// oracle: oracle_test.go runs the programs, and leanOracle and summaryOracle check the runs.
+// The model's theorems hold for its semantics of a program, where a
 // run is a path along the edges and a condition may go either way. The oracle holds the model
 // and the analyzer to what the Go program does. It builds the generated packages into a
 // module of their own, with a logger and a return that record the error they get

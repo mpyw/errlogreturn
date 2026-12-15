@@ -114,7 +114,7 @@ type summaryCluster struct {
 //
 // ELR_LEAN_SEED picks the programs, and ELR_LEAN_SUMMARIES says how many helpers there are. A
 // run of fewer helpers than the default has its floors scaled down with it. The subtest
-// MatchesRuns then runs the helpers, and holds the summary to the runs (oracleSummary).
+// MatchesRuns then runs the helpers, and holds the summary to the runs (summaryOracle).
 func TestSummaryAgreesWithLean(t *testing.T) {
 	seed := leanEnvInt(t, "ELR_LEAN_SEED", 1)
 	total := leanEnvInt(t, "ELR_LEAN_SUMMARIES", summaryDefaultPrograms)
@@ -131,7 +131,7 @@ func TestSummaryAgreesWithLean(t *testing.T) {
 	failed, helpers := 0, 0
 	floors := floorCounts{}
 	for _, c := range clusters {
-		floors.addCluster(c)
+		floors.addSummaryCluster(c)
 		cycles := summaryCycles(c)
 		for k, h := range c.helpers {
 			helpers++
@@ -149,7 +149,7 @@ func TestSummaryAgreesWithLean(t *testing.T) {
 	}
 	floors.checkSummary(t, helpers, summaryDefaultPrograms)
 	t.Logf("%d helpers in %d clusters, %d disagreements, %v", helpers, len(clusters), failed, time.Since(start).Round(time.Millisecond))
-	t.Run("MatchesRuns", func(t *testing.T) { oracleSummary(t, sources, clusters) })
+	t.Run("MatchesRuns", func(t *testing.T) { summaryOracle(t, sources, clusters) })
 }
 
 // summaryRun runs the analyzer on each package, extracts every helper from the SSA, and asks the
@@ -361,7 +361,7 @@ func summaryKeepsResult(p extractProg) bool {
 	return false
 }
 
-func (f floorCounts) addCluster(c *summaryCluster) {
+func (f floorCounts) addSummaryCluster(c *summaryCluster) {
 	for _, h := range c.helpers {
 		if slices.ContainsFunc(h.answer, func(r summaryRules) bool { return r.Must != r.Reversed }) {
 			f["clusters whose summary depends on the order"]++
@@ -485,4 +485,105 @@ func (f floorCounts) checkSummary(t *testing.T, helpers, forHelpers int) {
 			t.Errorf("%s: %d, want at least %d: the generator does not write this shape often enough", name, f[name], want)
 		}
 	}
+}
+
+// summaryOracle holds the summary of each helper to its runs, which hand the helper a new error for
+// each input. `logs` is a must field: where the model says a helper logs an input, every run that
+// returns logged it, in the helper or in a helper it called (`Sys.logs_sound`). That theorem
+// assumes `carriesSoundB`, and a cluster where it fails reads a logged call result by may-flow
+// (#62), so a log that a run refutes there is counted, not failed. `flows` is a may field: where a
+// run returns an input, the model says the input may reach the result (`Sys.flows_sound`).
+// Neither has a claim that a run must back, so the helpers run at the first budget only.
+func summaryOracle(t *testing.T, sources []genSummarySource, clusters []*summaryCluster) {
+	start := time.Now()
+	texts := make([]string, len(sources))
+	funcs := make([][]oracleFunc, len(sources))
+	for p, src := range sources {
+		texts[p] = src.text
+		for i, f := range src.funcs {
+			funcs[p] = append(funcs[p], oracleFunc{name: fmt.Sprintf("f%d", i), params: f.params})
+		}
+	}
+	bin := oracleBuild(t, texts, funcs)
+	var names []string
+	for _, c := range clusters {
+		for _, h := range c.helpers {
+			names = append(names, h.name)
+		}
+	}
+	reports := oracleRun(t, bin, oracleBudgets[0], names)
+
+	failed, helpers, runs := 0, 0, 0
+	floors := floorCounts{}
+	for _, c := range clusters {
+		for _, h := range c.helpers {
+			helpers++
+			r := reports[h.name]
+			runs += r.Runs
+			wrong := summaryRefutes(h, r, c.answer.CarriesSound, floors)
+			if len(wrong) > 0 {
+				failed++
+				if failed <= 5 {
+					t.Errorf("%s: %s\nruns: %d, cut: %d, runs that log each input: %v, that return it: %v\n%s",
+						h.name, strings.Join(wrong, "; "), r.Runs, r.Cut, r.Logged, r.Returned, summaryDescribe(c))
+				}
+			}
+		}
+	}
+	if failed > 0 {
+		t.Errorf("the runs refute the summary of %d of %d helpers", failed, helpers)
+	}
+	floors.checkRuns(t, summaryOracleMins, helpers, summaryDefaultPrograms)
+	t.Logf("%d helpers, %d runs, %d refuted, %v", helpers, runs, failed, time.Since(start).Round(time.Millisecond))
+}
+
+// summaryRefutes lists what the runs of r refute of the model's summary of h, and counts the shapes
+// of h and its runs. carriesSound is the model's `carriesSoundB` for h's cluster.
+func summaryRefutes(h *summaryHelper, r oracleReport, carriesSound bool, floors floorCounts) []string {
+	if r.Cut > 0 {
+		floors["helpers with a run cut"]++
+	}
+	if r.Runs == 0 {
+		floors["helpers with no run that returns"]++
+		return nil
+	}
+	var out []string
+	for k, rules := range h.answer {
+		every := r.Logged[k] == r.Runs
+		switch {
+		case rules.Must && every:
+			floors["inputs the summary logs and every run logs"]++
+		case rules.Must && carriesSound:
+			out = append(out, fmt.Sprintf("input %d: the model says logs, and %d of %d runs do not log it", k, r.Runs-r.Logged[k], r.Runs))
+		case rules.Must:
+			floors["inputs the summary logs that a run does not, where a logged call result is read by may-flow (#62)"]++
+		case every:
+			floors["inputs every run logs that the summary leaves out"]++
+		}
+	}
+	for k, fl := range h.flows {
+		switch {
+		case r.Returned[k] > 0 && fl.May:
+			floors["inputs a run returns that may reach the result"]++
+		case r.Returned[k] > 0:
+			out = append(out, fmt.Sprintf("input %d: %d runs return it, and the model says it does not reach the result", k, r.Returned[k]))
+		case fl.May:
+			floors["inputs that may reach the result and no run returns"]++
+		}
+	}
+	return out
+}
+
+// summaryOracleMins are the least number of helpers, or inputs, of each shape that a run of
+// summaryDefaultPrograms must have.
+var summaryOracleMins = map[string]int{
+	// A must claim that runs back, and a log every run makes that the summary leaves out, as it
+	// does for a recursive helper (`recursive_miss`).
+	"inputs the summary logs and every run logs":        700,
+	"inputs every run logs that the summary leaves out": 50,
+	// A may claim that a run backs, and one that no run does.
+	"inputs a run returns that may reach the result":      550,
+	"inputs that may reach the result and no run returns": 110,
+	// A helper that calls itself or another forever on some choices.
+	"helpers with a run cut": 900,
 }
