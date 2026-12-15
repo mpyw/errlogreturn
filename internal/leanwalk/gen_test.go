@@ -5,6 +5,7 @@ package leanwalk
 import (
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"strings"
 )
 
@@ -116,7 +117,7 @@ type genStmt struct {
 // error. Each local is set from locals[i]: a parameter's index, or -1 for a
 // call.
 type genFunc struct {
-	//declscope:shared // summary_lean_test.go checks the extractor reads each parameter
+	//declscope:shared // summary_test.go checks the extractor reads each parameter
 	params int
 	locals []int
 	body   []genStmt
@@ -124,6 +125,8 @@ type genFunc struct {
 	// number each counted loop starts from. A loop has a parameter of its own,
 	// so that the comparisons of one loop never decide those of another: the model
 	// does not decide a condition from the ones before it (`cond.Known`).
+	//
+	//declscope:shared // lean_test.go hands the oracle each function's int parameters
 	ints int
 }
 
@@ -133,6 +136,28 @@ func (f genFunc) genVar(i int) string {
 		return fmt.Sprintf("p%d", i)
 	}
 	return fmt.Sprintf("v%d", i-f.params)
+}
+
+// genRunaway reports whether f has a counted loop whose counter steps away from its bound:
+// `for i0 := s0; i0 > 1; i0++`. Once it is entered it runs until the counter wraps round, which no
+// budget of the oracle reaches, so a claim that only such a run backs is out of the oracle's reach.
+//
+//declscope:shared // lean_test.go counts a claim on such a function apart, instead of failing it
+func (f genFunc) genRunaway() bool { return genRunawayIn(f.body) }
+
+// genRunawayIn reports whether l, or a statement nested in it, is such a loop.
+func genRunawayIn(l []genStmt) bool {
+	for _, s := range l {
+		if c := s.count; c != nil {
+			if c.step > 0 && (c.op == ">" || c.op == ">=") || c.step < 0 && (c.op == "<" || c.op == "<=") {
+				return true
+			}
+		}
+		if slices.ContainsFunc(s.arms, genRunawayIn) {
+			return true
+		}
+	}
+	return false
 }
 
 // genMaxPaths bounds the runs of a generated function. The model walks every
@@ -949,6 +974,8 @@ func (g *genGuard) genText() string {
 
 // genHeader is the top of every generated package. sink is the logger, mk
 // makes a fresh error, and c is a condition that nothing can decide.
+//
+//declscope:shared // oracle_test.go blanks it out of each package it runs
 const genHeader = `package gen
 
 //errlogreturn:sink
@@ -1006,7 +1033,7 @@ func genPackage(r *rand.Rand, n int) genSource {
 // helper, and returns the error of parameter input. The analyzer reports the call exactly when
 // the helper's summary says it logs that parameter, so the report is what the summary test reads.
 //
-//declscope:shared // summary_lean_test.go reads the call of each
+//declscope:shared // summary_test.go reads the call of each
 type genCaller struct {
 	helper, input int
 	// line is the line of the call to the helper.
@@ -1016,7 +1043,7 @@ type genCaller struct {
 // genCluster is a few helpers of a package, from first, that call each other and no others.
 // acyclic says that a helper calls only the helpers before it, and may keep a result.
 //
-//declscope:shared // summary_lean_test.go asks the model about each cluster as one system
+//declscope:shared // summary_test.go asks the model about each cluster as one system
 type genCluster struct {
 	first, size int
 	acyclic     bool
@@ -1025,7 +1052,7 @@ type genCluster struct {
 // genSummarySource is a package of helpers, f0, f1 and so on, in clusters, and a caller of each
 // input of each.
 //
-//declscope:shared // summary_lean_test.go runs the analyzer on it
+//declscope:shared // summary_test.go runs the analyzer on it
 type genSummarySource struct {
 	text        string
 	funcs       []genFunc
@@ -1039,7 +1066,7 @@ type genSummarySource struct {
 
 // genSummaryPackage generates a package of n helpers.
 //
-//declscope:shared // summary_lean_test.go generates each package with it
+//declscope:shared // summary_test.go generates each package with it
 func genSummaryPackage(r *rand.Rand, n int) genSummarySource {
 	g := &genGen{r: r, helper: true}
 	w := &genWriter{lines: strings.Split(strings.TrimRight(genHeader, "\n"), "\n")}

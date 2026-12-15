@@ -5,6 +5,7 @@ package leanwalk
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -25,7 +26,7 @@ import (
 // leanPackageSize is how many functions one generated package holds. The
 // analyzer and the model each take them in one run.
 //
-//declscope:shared // summary_lean_test.go packs its helpers the same way
+//declscope:shared // summary_test.go packs its helpers the same way
 const leanPackageSize = 100
 
 // leanDefaultPrograms is how many programs a run generates when
@@ -76,7 +77,7 @@ func (r *leanRecorder) Errorf(format string, args ...any) {
 
 // leanEnvInt reads a non-negative number from the environment.
 //
-//declscope:shared // summary_lean_test.go reads its own variables with it
+//declscope:shared // summary_test.go reads its own variables with it
 func leanEnvInt(t *testing.T, name string, fallback int) int {
 	t.Helper()
 	v := os.Getenv(name)
@@ -141,7 +142,7 @@ const (
 // ELR_LEAN_SEED picks the programs, and ELR_LEAN_PROGRAMS says how many. A
 // run of fewer programs than the default has its floors scaled down with it.
 // The subtest MatchesRuns then runs the programs, and holds the reports of both
-// to the runs (oracleWalk).
+// to the runs (leanOracle).
 func TestAnalyzerAgreesWithLean(t *testing.T) {
 	seed := leanEnvInt(t, "ELR_LEAN_SEED", 1)
 	total := leanEnvInt(t, "ELR_LEAN_PROGRAMS", leanDefaultPrograms)
@@ -174,14 +175,14 @@ func TestAnalyzerAgreesWithLean(t *testing.T) {
 	}
 	floors.check(t, len(programs), leanDefaultPrograms)
 	t.Logf("%d programs, %d disagreements, %v", len(programs), failed, time.Since(start).Round(time.Millisecond))
-	t.Run("MatchesRuns", func(t *testing.T) { oracleWalk(t, sources, programs) })
+	t.Run("MatchesRuns", func(t *testing.T) { leanOracle(t, sources, programs) })
 }
 
 // leanAnalyze writes each source text as a package of its own, runs the analyzer on all of
 // them, and returns the results by the index of the text. It fails the test for anything that is
 // not a disagreement: a package that does not compile, or that the analyzer fails on.
 //
-//declscope:shared // summary_lean_test.go analyzes its helpers with it
+//declscope:shared // summary_test.go analyzes its helpers with it
 func leanAnalyze(t *testing.T, texts []string) []*analysistest.Result {
 	t.Helper()
 	dir := t.TempDir()
@@ -379,3 +380,191 @@ func leanDescribe(p *leanProgram) string {
 	fmt.Fprintf(&b, "log lines: %v, return lines: %v\n", p.ex.logLine, p.ex.retLine)
 	return b.String()
 }
+
+// leanOracle holds each report of the walk to a run. A report says that some run logs an error at
+// its log call and then returns that error at its return (`reports_genuine`): the oracle must have
+// a run that does, for every report of the analyzer and of the model. In a program with no counted
+// loop, where every path is a run, so must every log call that the model says is genuine
+// (`Prog.genuine`). This is one direction: the walk is silent by design on many log calls that a
+// run logs and returns, so a run is no claim on it.
+//
+// Two kinds of program are not held. On a φ-node that reads a φ-node of its own cycle the analyzer
+// is wrong (#60), so its reports there are only counted, and those no run backs. A counted loop
+// that steps away from its bound ends only when the counter wraps round, so a claim that no run
+// within the budget backs there is counted too, not failed (genFunc.genRunaway).
+func leanOracle(t *testing.T, sources []genSource, programs []*leanProgram) {
+	start := time.Now()
+	texts := make([]string, len(sources))
+	funcs := make([][]oracleFunc, len(sources))
+	for p, src := range sources {
+		texts[p] = src.text
+		for i, f := range src.funcs {
+			funcs[p] = append(funcs[p], oracleFunc{name: fmt.Sprintf("f%d", i), params: f.params, ints: f.ints})
+		}
+	}
+	bin := oracleBuild(t, texts, funcs)
+	byName := make(map[string]*leanProgram)
+	var names []string
+	for _, p := range programs {
+		byName[p.name] = p
+		names = append(names, p.name)
+	}
+	reports, first := oracleDeepen(t, bin, names, func(name string, r oracleReport) bool {
+		wrong, dead := leanUnbacked(byName[name], r)
+		return len(wrong)+len(dead) > 0
+	})
+
+	failed, runs := 0, 0
+	floors := floorCounts{}
+	for _, name := range names {
+		p, r := byName[name], reports[name]
+		runs += r.Runs
+		runaway := sources[p.pkg].funcs[p.index].genRunaway()
+		floors.leanAddRuns(p, r, first[name], runaway)
+		if p.skipped == leanSkipScc {
+			continue
+		}
+		if wrong, _ := leanUnbacked(p, r); len(wrong) > 0 && !runaway {
+			failed++
+			if failed <= 5 {
+				t.Errorf("%s: no run within a budget of %d calls backs %s\nruns: %d, cut: %d, log and return lines of the runs: %v\n%s",
+					p.name, oracleBudgets[len(oracleBudgets)-1], strings.Join(wrong, "; "), r.Runs, r.Cut, r.Pairs, leanDescribe(p))
+			}
+		}
+	}
+	if failed > 0 {
+		t.Errorf("the runs refute the walk on %d of %d programs", failed, len(programs))
+	}
+	floors.checkRuns(t, leanOracleMins, len(programs), leanDefaultPrograms)
+	for _, name := range slices.Sorted(maps.Keys(leanOracleMaxs)) {
+		want := max(1, leanOracleMaxs[name]*len(programs)/leanDefaultPrograms)
+		t.Logf("ceiling: %s: %d (at most %d)", name, floors[name], want)
+		if floors[name] > want {
+			t.Errorf("%s: %d, want at most %d", name, floors[name], want)
+		}
+	}
+	t.Logf("%d programs, %d runs, %d refuted, %v", len(programs), runs, failed, time.Since(start).Round(time.Millisecond))
+}
+
+// leanUnbacked lists the claims about p that no run of r backs: each report of the analyzer, each
+// report of the model, and each log call that the model says is genuine. dead lists apart the
+// reports of a log call that no run reaches, in a program with a counted loop: the walk reads the
+// counter for the exits after the log only, and a branch that the loop condition rules out is a
+// path of the model and no run (#70).
+func leanUnbacked(p *leanProgram, r oracleReport) (wrong, dead []string) {
+	counted := leanCounted(p.source)
+	report := func(who string, lines map[int]int) {
+		for _, log := range slices.Sorted(maps.Keys(lines)) {
+			ret := lines[log]
+			if r.oracleHas(log, ret) {
+				continue
+			}
+			msg := fmt.Sprintf("%s report of the log call at line %d, returned at line %d", who, log, ret)
+			if counted && !slices.Contains(r.Reached, log) {
+				dead = append(dead, msg)
+			} else {
+				wrong = append(wrong, msg)
+			}
+		}
+	}
+	report("the analyzer's", p.reported)
+	if p.skipped != "" {
+		return wrong, dead
+	}
+	report("the model's", leanModelLines(p))
+	if counted {
+		// A path that a guard on the counter rules out is a trail of the model and no run.
+		return wrong, dead
+	}
+	for _, s := range p.answer.Genuine {
+		if log := p.ex.logLine[extractSite{s[0], s[1]}]; !r.oracleLogs(log) {
+			wrong = append(wrong, fmt.Sprintf("the model's genuine log call at line %d", log))
+		}
+	}
+	return wrong, dead
+}
+
+// leanOracleDead counts the programs with a report of a log call that no run reaches (#70), which the
+// oracle does not fail.
+const leanOracleDead = "programs with a report of a log call that no run reaches (#70)"
+
+// leanOracleMaxs are the most programs of a run of leanDefaultPrograms that may have a claim the
+// oracle does not fail, by the reason, so that a change that makes more of them fails the test.
+var leanOracleMaxs = map[string]int{
+	leanOracleDead: 10,
+	"programs with a runaway loop and a claim no run backs": 60,
+}
+
+// leanOracleMins are the least number of programs, or log calls, of each shape that a run of
+// leanDefaultPrograms must have, so that the oracle is not passed by runs that back nothing.
+var leanOracleMins = map[string]int{
+	// Reports that a run backs, and of them those in a loop and in a counted loop, and those that
+	// only a run with more than the first budget of calls backs.
+	"reports a run backs":                            2400,
+	"reports in a loop a run backs":                  570,
+	"reports in a counted loop a run backs":          350,
+	"reports a run backs only past the first budget": 60,
+	// Genuine log calls that the walk leaves silent and a run backs.
+	"genuine log calls not reported that a run backs": 470,
+	// Programs whose runs choose the start of a counted loop, and functions with a run cut.
+	"programs whose runs choose a loop's start": 1050,
+	"programs with a run cut":                   1150,
+	// The analyzer's reports on a φ-node that reads a φ-node of its own cycle that no run backs
+	// (#60, `swap_unsound`).
+	"reports of the analyzer on a swap that no run backs": 2,
+}
+
+// leanAddRuns counts the shapes of one program and its runs: r at the last budget it ran at, first at
+// the first. runaway says it has a counted loop that steps away from its bound.
+func (f floorCounts) leanAddRuns(p *leanProgram, r, first oracleReport, runaway bool) {
+	wrong, dead := leanUnbacked(p, r)
+	if runaway && len(wrong)+len(dead) > 0 {
+		f["programs with a runaway loop and a claim no run backs"]++
+	} else if len(dead) > 0 && p.skipped != leanSkipScc {
+		f[leanOracleDead]++
+	}
+	if r.Cut > 0 {
+		f["programs with a run cut"]++
+	}
+	if p.skipped == leanSkipScc {
+		for log, ret := range p.reported {
+			if !r.oracleHas(log, ret) {
+				f["reports of the analyzer on a swap that no run backs"]++
+			}
+		}
+		return
+	}
+	if p.skipped != "" {
+		return
+	}
+	if leanCounted(p.source) {
+		f["programs whose runs choose a loop's start"]++
+	}
+	loops, counted := floorLoopBlocks(p), floorCountedBlocks(p)
+	reported := make(map[[2]int]bool)
+	for _, rep := range p.answer.Reports {
+		reported[rep.Site] = true
+		log, ret := p.ex.logLine[extractSite{rep.Site[0], rep.Site[1]}], p.ex.retLine[rep.Ret]
+		if !r.oracleHas(log, ret) {
+			continue
+		}
+		f["reports a run backs"]++
+		if !first.oracleHas(log, ret) {
+			f["reports a run backs only past the first budget"]++
+		}
+		if loops[rep.Site[0]] {
+			f["reports in a loop a run backs"]++
+		}
+		if counted[rep.Site[0]] {
+			f["reports in a counted loop a run backs"]++
+		}
+	}
+	for _, s := range p.answer.Genuine {
+		if !reported[s] && r.oracleLogs(p.ex.logLine[extractSite{s[0], s[1]}]) {
+			f["genuine log calls not reported that a run backs"]++
+		}
+	}
+}
+
+// leanCounted reports whether a function takes the start of a counted loop.
+func leanCounted(source string) bool { return strings.Contains(source, "s0 int") }

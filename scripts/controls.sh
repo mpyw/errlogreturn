@@ -323,13 +323,13 @@ control "a call back into a writer being summarized reads it as writing nothing"
 control "a call back into a writer being summarized writes everything below an interface" internal/summary.go \
     's/summaryPointer\(in\) && !iface \{/summaryPointer(in) \&\& (iface || !iface) {/' \
     go test -tags leanmodel -count=1 -run TestWritesAgreesWithLean ./internal/leanwalk
-control "the generator writes no variable that holds a pointer" internal/leanwalk/writes_lean_test.go \
+control "the generator writes no variable that holds a pointer" internal/leanwalk/writes_test.go \
     's/case n < 88:/case false:/' \
     go test -tags leanmodel -count=1 -run TestWritesAgreesWithLean ./internal/leanwalk
-control "the generator writes no call of a writer" internal/leanwalk/writes_lean_test.go \
+control "the generator writes no call of a writer" internal/leanwalk/writes_test.go \
     's/case n < 69:/case false:/' \
     go test -tags leanmodel -count=1 -run TestWritesAgreesWithLean ./internal/leanwalk
-control "the extractor reads a type assertion as the interface it asserts" internal/leanwalk/writes_lean_test.go \
+control "the extractor reads a type assertion as the interface it asserts" internal/leanwalk/writes_test.go \
     's/w\.body = append\(w\.body, map\[string\]any\{"op": "cast", "x": id\(in\), "a": id\(in\.X\)\}\)/ids[in] = id(in.X)/' \
     go test -tags leanmodel -count=1 -run TestWritesAgreesWithLean ./internal/leanwalk
 control --lean "the Lean model's writes leave out the scan" proof/Main.lean \

@@ -207,6 +207,8 @@ func floorReach(p *leanProgram) []map[int]bool {
 }
 
 // floorLoopBlocks says which blocks of the program are on a cycle.
+//
+//declscope:shared // lean_test.go counts the reports in a loop that a run backs
 func floorLoopBlocks(p *leanProgram) map[int]bool {
 	out := make(map[int]bool)
 	for b, seen := range floorReach(p) {
@@ -217,6 +219,8 @@ func floorLoopBlocks(p *leanProgram) map[int]bool {
 
 // floorCountedBlocks says which blocks of the program are on a cycle through a
 // block with a counter: the loops that the loop-exit rule reads.
+//
+//declscope:shared // lean_test.go counts the reports in a counted loop that a run backs
 func floorCountedBlocks(p *leanProgram) map[int]bool {
 	reach := floorReach(p)
 	out := make(map[int]bool)
@@ -270,6 +274,26 @@ func (f floorCounts) check(t *testing.T, programs, forPrograms int) {
 		t.Logf("skipped: %s: %d (at most %d)", name, have, want)
 		if have > want {
 			t.Errorf("%s: %d programs left out of the comparison, want at most %d: the generator writes too many of them", name, have, want)
+		}
+	}
+}
+
+// checkRuns fails the test for each shape of mins under its floor, scaled as check scales. It logs
+// every other count.
+//
+//declscope:shared // the oracle checks in lean_test.go and summary_test.go hold their runs to floors with it
+func (f floorCounts) checkRuns(t *testing.T, mins map[string]int, programs, forPrograms int) {
+	t.Helper()
+	for _, name := range slices.Sorted(maps.Keys(f)) {
+		if _, ok := mins[name]; !ok {
+			t.Logf("count: %s: %d", name, f[name])
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(mins)) {
+		want := max(1, mins[name]*programs/forPrograms)
+		t.Logf("floor: %s: %d (at least %d)", name, f[name], want)
+		if f[name] < want {
+			t.Errorf("%s: %d, want at least %d: the runs do not have this shape often enough", name, f[name], want)
 		}
 	}
 }
