@@ -30,8 +30,9 @@ whose walk leaves out an exit of a loop.
 `withinBudget` says no log call's walk enters more blocks than the analyzer's step budget
 (`checkMaxSteps`) allows. The analyzer matches the model only there (`reportsWithin_eq`), so
 past it the model does not walk. A `prog` that is not well-formed gets `wellFormed: false` and the
-first check it fails; `scc` is set when that check is the one that no φ-node reads a φ-node
-of a block on a cycle with its own, which `swap_unsound` shows the analyzer gets wrong.
+first check it fails. `byRef` lists what the rejected rule that read the operand of a φ-node by
+reference would report (`swap_unsound`), and `phiCycle` says some φ-node reads a φ-node of a block
+on a cycle with its own, where that rule was wrong.
 -/
 
 open Lean (Json ToJson toJson)
@@ -153,8 +154,7 @@ def walk (j : Json) : Except String Json := do
   match P.wfError with
   | some why =>
     return Json.mkObj [
-      ("wellFormed", toJson false), ("why", toJson why),
-      ("scc", toJson (P.wfCore && !P.checkScc))]
+      ("wellFormed", toJson false), ("why", toJson why)]
   | none =>
     if !P.withinBudgetB checkMaxSteps then
       return Json.mkObj [("wellFormed", toJson true), ("withinBudget", toJson false)]
@@ -164,6 +164,12 @@ def walk (j : Json) : Except String Json := do
       ("reports", toJson (P.reports.map (reportJson P))),
       ("genuine", toJson (P.genuine.map siteJson)),
       ("expand", toJson (P.expandReports.map siteJson)),
+      -- Without a φ-node that reads one of its own cycle, an operand φ-node is never of a block
+      -- the walk enters after its reader, and the rule that reads by reference reports what the
+      -- analyzer does. Its walks are not listed again then.
+      ("byRef", toJson (if P.phiCycle then P.refReports.map siteJson
+        else P.reports.map (siteJson ·.site))),
+      ("phiCycle", toJson P.phiCycle),
       ("naive", toJson ((P.reportsWith false true).map (siteJson ·.site))),
       ("noExits", toJson (if P.withinBudgetAll checkMaxSteps then
         (P.reportsWith true false).map (siteJson ·.site) else [])),

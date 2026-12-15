@@ -22,8 +22,9 @@ cover every program of it.
   iteration is reported.
 * `naive_unsound` is the rejected rule, which compares SSA values and nothing else. It
   reports `loopWorld`, where no run returns what it logged.
-* `swap_unsound` is why `WF` has `phiScc`: two φ-nodes of one loop head that read each
-  other.
+* `swap_unsound` is the rejected rule that read the operand of a φ-node by reference, under
+  the resolutions of the whole walk: two φ-nodes of one loop head that read each other (#60).
+  `swap_reports_hold` is `sound` on the same loop, which returns the other variable.
 -/
 
 namespace ErrLogReturn
@@ -257,7 +258,7 @@ theorem reportsWithin_eq {B : Nat} (h : P.withinBudget B = true) :
   intro s hs
   obtain ⟨b, i, v⟩ := s
   have hc : P.cost b ≤ B := by
-    have := (List.all_eq_true.mp h) (b, i, v) hs
+    have := (List.all_eq_true.mp h) (b, i, v) (List.mem_filter.mp hs).1
     simpa using this
   show P.reportWithin B b i v = P.reportWith true true b i v
   unfold Prog.reportWithin Prog.reportWith
@@ -409,15 +410,17 @@ theorem doubleWorld_reported :
   · exact Trail.step Trail.entry (by decide)
   · exact Trail.step (Trail.step Trail.entry (by decide)) (by decide)
 
-/-! ## Why a φ-node may not read a φ-node of its own cycle
+/-! ## A φ-node that reads a φ-node of its own cycle
 
     prev, cur := call(), call()
     for { prev, cur = cur, call(); if cond { log(cur) } }
     return prev
 
 At the head, `prev` and `cur` are φ-nodes, and `prev` reads `cur` on the back edge. That is
-`cur` as the iteration before left it, but the walk resolves both φ-nodes by one edge and
-reads it as the new one. `checkScc` rejects this program, and `WF` has `phiScc` for it. -/
+`cur` as the iteration before left it. The walk reads it so (`Prog.resolved`): at the trail
+before the head, where `cur` is not resolved and stands for the error it held at the log, which
+the head defines again. The rule that read it by reference, under the resolutions of the whole
+walk, took the new `cur`, which is what was logged (#60). -/
 
 /-- 0: both calls; 1: the head, φ `prev` (4) and `cur` (5); 2: `call()` (3); 3: `log(cur)`; 4:
 the latch; 5: `return prev`. -/
@@ -430,14 +433,22 @@ def swapWorld : Prog where
     { phis := [], body := [], term := .jump 1 },
     { phis := [], body := [], term := .ret (some 4) } ]
 
-/-- **`phiScc` is needed.** `swapWorld` passes every check but `checkScc`. The analyzer
-reports its log call, and the run that logs in one iteration and returns after the next
-returns the error of the iteration before. -/
+/-- The same loop, which returns `cur`. -/
+def swapCurWorld : Prog where
+  blocks := swapWorld.blocks.set 5 { phis := [], body := [], term := .ret (some 5) }
+
+theorem swapWorld_wf : swapWorld.wfB = true := by decide
+
+theorem swapCurWorld_wf : swapCurWorld.wfB = true := by decide
+
+/-- **The rule that read by reference is wrong.** It reports the log call of `swapWorld`, and the
+run that logs in one iteration and returns after the next returns the error of the iteration
+before. The analyzer does not report it. -/
 theorem swap_unsound :
-    swapWorld.wfCore = true ∧ swapWorld.checkScc = false ∧
-    (∃ r ∈ swapWorld.reports, r.site = (3, 0) ∧ r.steps = [5, 1, 4]) ∧
+    swapWorld.wfB = true ∧ swapWorld.phiCycle = true ∧ (3, 0) ∈ swapWorld.refReports ∧
+    swapWorld.reports = [] ∧
     ∃ σ, Trail swapWorld σ ∧ σ.head? = some 3 ∧ ¬ swapWorld.Same σ ([5, 1, 4] ++ σ) 3 := by
-  refine ⟨by decide, by decide, by decide, [3, 2, 1, 0], ?_, rfl, ?_⟩
+  refine ⟨swapWorld_wf, by decide, by decide, by decide, [3, 2, 1, 0], ?_, rfl, ?_⟩
   · exact Trail.step (Trail.step (Trail.step Trail.entry (by decide)) (by decide)) (by decide)
   · rintro ⟨_, w, id, h1, h2, h3⟩
     have e1 : swapWorld.returns ([5, 1, 4] ++ [3, 2, 1, 0]) = some 4 := by decide
@@ -449,5 +460,16 @@ theorem swap_unsound :
     rw [e3] at h3
     cases h2
     cases h3
+
+/-- The walk reports the log call of `swapCurWorld`, through the head's `cur`, and `sound` turns
+the report into what happens on every run: a loop whose φ-nodes read each other is a program of
+the model. -/
+theorem swap_reports_hold :
+    swapCurWorld.phiCycle = true ∧ (∃ r ∈ swapCurWorld.reports, r.chain = [5, 3]) ∧
+    ∀ r ∈ swapCurWorld.reports, ∀ σ, Trail swapCurWorld σ → σ.head? = some r.site.1 →
+      Trail swapCurWorld (r.steps ++ σ) ∧ swapCurWorld.Same σ (r.steps ++ σ) r.logged := by
+  refine ⟨by decide, by decide, ?_⟩
+  intro r hr σ hσ hb
+  exact sound (wfB_sound swapCurWorld_wf) hr hσ hb
 
 end ErrLogReturn

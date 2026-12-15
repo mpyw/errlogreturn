@@ -98,9 +98,9 @@ theorem definedAt_spec {x : ValId} {t : BlockId} (h : P.definedAt x t = true) :
     exact ⟨q, blk, hb, hx, Prog.domB_sound h⟩
 
 theorem wfB_sound (h : P.wfB = true) : WF P := by
-  unfold Prog.wfB Prog.wfCore at h
+  unfold Prog.wfB at h
   simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hn, hed⟩, hre⟩, _⟩, hen⟩, hph⟩, hun⟩, _⟩, hus⟩, hsc⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨hn, hed⟩, hre⟩, _⟩, hen⟩, hph⟩, hun⟩, _⟩, hus⟩ := h
   have hn' : 0 < P.n := Nat.pos_of_ne_zero hn
   have hedge : ∀ p t, t ∈ P.succs p → t < P.n ∧ t ≠ 0 := by
     intro p t ht
@@ -112,7 +112,7 @@ theorem wfB_sound (h : P.wfB = true) : WF P := by
   have hblk : ∀ {t : BlockId} {blk : Block}, P.block? t = some blk →
       t ∈ List.range P.n := fun hb => List.mem_range.mpr (block_lt hb)
   refine ⟨hn', fun p t ht => (hedge p t ht).1, fun p h0 => (hedge p 0 h0).2 rfl, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro blk hb
     unfold Prog.checkEntry at hen
     rw [hb] at hen
@@ -180,21 +180,6 @@ theorem wfB_sound (h : P.wfB = true) : WF P := by
     have h1 := this.2
     rw [hr] at h1
     exact definedAt_spec h1
-  · intro t blk φ p e q blk' φ' hb hφ he hq hφ' hd
-    have := (List.all_eq_true.mp hsc) t (hblk hb)
-    rw [hb] at this
-    have h1 := (List.all_eq_true.mp this) φ hφ
-    have h2 := (List.all_eq_true.mp h1) (p, e) he
-    have h3 := (List.all_eq_true.mp h2) q (hblk hq)
-    rw [hq] at h3
-    simp only [Bool.or_eq_true, Bool.not_eq_true'] at h3
-    have hany : (blk'.phis.any (·.dst == e)) = true := by
-      rw [List.any_eq_true]
-      exact ⟨φ', hφ', by simpa using hd⟩
-    rcases h3 with (h3 | h3) | h3
-    · rw [hany] at h3; simp at h3
-    · exact fun ⟨hr, _⟩ => Prog.cannotReach_sound h3 hr
-    · exact fun ⟨_, hr⟩ => Prog.cannotReach_sound h3 hr
 
 /-! ## Every use holds a value -/
 

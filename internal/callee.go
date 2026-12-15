@@ -190,7 +190,16 @@ func (c *checker) calleeFlows(call *ssa.Call, idx int) ([]ssa.Value, []store.Wri
 			return cl.inputs[:1], nil
 		}
 	}
-	if s := c.calleeSummary(cl); s != nil {
+	// Only flows and fields are read here, and a function of the pass has
+	// them before its logs: a call back into one being summarized reads
+	// them in full.
+	var s *summary
+	if cl.fn != nil && cl.fn.Blocks != nil {
+		s = c.summaryFlows(cl.fn)
+	} else {
+		s = c.calleeSummary(cl)
+	}
+	if s != nil {
 		var whole []ssa.Value
 		for i, in := range cl.inputs {
 			if i < len(s.flows) && idx < 64 && s.flows[i]&(1<<idx) != 0 {

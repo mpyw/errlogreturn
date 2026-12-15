@@ -33,10 +33,9 @@ import (
 // errors. Its ifs may test a variable against nil, and it may call a helper of its cluster, itself
 // included, with variables of its own: those are what the summary reads (`MustLog.lean`,
 // `summaryNilEdge`, and `Sys.lean` for the calls). In a cluster with no cycle, a helper calls only
-// the helpers before it, and may keep the result of the call, `v0 = f2(p0, v1)`, which the summary's
-// `flows` reads (`Flows.lean`). A cluster that may have a cycle drops every result: the analyzer
-// reads `flows` of a helper still being summarized as it stands, which leaves out flows (#65), and
-// the model does not port that.
+// the helpers before it. A helper may keep the result of a call, `v0 = f2(p0, v1)`, which the
+// summary's `flows` reads (`Flows.lean`), in a cluster with a cycle too, where the analyzer finds
+// `flows` of the helpers that call each other again until it stops changing.
 
 // genKind says which statement a genStmt is.
 type genKind int
@@ -185,8 +184,7 @@ type genGen struct {
 	// first helper.
 	cluster    []int
 	self, base int
-	// acyclic is set for a cluster where a helper calls only the helpers before it, and may keep
-	// the result of the call.
+	// acyclic is set for a cluster where a helper calls only the helpers before it.
 	acyclic bool
 	// switches is how many switches the statement being generated sits in, and
 	// loops how many loops.
@@ -261,7 +259,7 @@ func (g *genGen) genFuncOnce() genFunc {
 		// A call that every path makes, so that what the callee logs, this helper logs.
 		f.body = append([]genStmt{g.genCallStmt()}, f.body...)
 	}
-	if g.helper && g.acyclic && g.self > 0 && g.genPick(30) {
+	if g.helper && g.calls() && g.genPick(30) {
 		// A log of a call result that every path makes, so that a callee that may return an input
 		// makes this helper log it, by the may-flow of #62.
 		call := g.genResultCall()
@@ -274,7 +272,7 @@ func (g *genGen) genFuncOnce() genFunc {
 		return f
 	}
 	switch {
-	case g.helper && g.acyclic && g.self > 0 && g.genPick(40):
+	case g.helper && g.calls() && g.genPick(40):
 		f.body = append(f.body, g.genResultMotif()...)
 	case g.helper && g.genPick(30):
 		f.body = append(f.body, g.genCallMotif()...)
@@ -393,6 +391,10 @@ func (g *genGen) genNilMotif() []genStmt {
 	return []genStmt{{kind: genIf, guard: g.genNilGuard(v, !ne), arms: [][]genStmt{{{kind: genLog, src: v}}, nil}}}
 }
 
+// calls reports whether the helper being generated has a helper to call: every helper of a
+// cluster with a cycle has, and of one with no cycle, every helper but the first.
+func (g *genGen) calls() bool { return !g.acyclic || g.self > 0 }
+
 // genCallStmt is a call of a helper of the cluster, with a variable for each of its parameters.
 // In a cluster with no cycle, it calls a helper before this one, and the first helper, which has
 // none to call, makes an error instead.
@@ -412,12 +414,11 @@ func (g *genGen) genCallStmt() genStmt {
 	return genStmt{kind: genCallFn, callee: g.base + callee, args: args}
 }
 
-// genResultCall is a call of a helper before this one that keeps its result,
-// `v0 = f2(p0, v1)`, or a call to mk for a helper that is not in a cluster with no cycle, or that
-// has no helper before it.
+// genResultCall is a call of a helper that keeps its result, `v0 = f2(p0, v1)`, or a call to mk
+// for the first helper of a cluster with no cycle, which has no helper to call.
 func (g *genGen) genResultCall() genStmt {
 	s := g.genCallStmt()
-	if s.kind == genCallFn && g.acyclic {
+	if s.kind == genCallFn {
 		s.result, s.dst = true, g.genVarIdx()
 		// A parameter more often than not, so that the result may be an input.
 		for i := range s.args {
@@ -617,7 +618,7 @@ func (g *genGen) genList(depth, n int) []genStmt {
 
 // genStmt generates one statement. A branch nests to g.depth.
 func (g *genGen) genStmt(depth int) genStmt {
-	if g.helper && g.acyclic && g.genPick(9) {
+	if g.helper && g.genPick(9) {
 		return g.genResultCall()
 	}
 	if g.helper && g.genPick(9) {
@@ -1041,12 +1042,10 @@ type genCaller struct {
 }
 
 // genCluster is a few helpers of a package, from first, that call each other and no others.
-// acyclic says that a helper calls only the helpers before it, and may keep a result.
 //
 //declscope:shared // summary_test.go asks the model about each cluster as one system
 type genCluster struct {
 	first, size int
-	acyclic     bool
 }
 
 // genSummarySource is a package of helpers, f0, f1 and so on, in clusters, and a caller of each
@@ -1079,7 +1078,7 @@ func genSummaryPackage(r *rand.Rand, n int) genSummarySource {
 		for i := range g.cluster {
 			g.cluster[i] = max(1, r.IntN(3))
 		}
-		src.clusters = append(src.clusters, genCluster{first: g.base, size: size, acyclic: g.acyclic})
+		src.clusters = append(src.clusters, genCluster{first: g.base, size: size})
 		for i := range size {
 			g.self = i
 			f := g.genFunc()

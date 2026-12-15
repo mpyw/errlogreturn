@@ -2421,3 +2421,162 @@ func logAfterFirstDown(lo int) error {
 	}
 	return err
 }
+
+// ===== Two errors swapped round a loop (#60) =====
+
+// prev takes cur as the iteration before left it, which was not logged.
+func swapPrevCur() error {
+	prev, cur := do(), do()
+	for i := 0; i < 3; i++ {
+		prev, cur = cur, do()
+		if i == 2 {
+			log.Println(cur)
+		}
+	}
+	return prev
+}
+
+// The same through a wrap: prev wraps the cur of the iteration before.
+func swapWrapped(more func() bool) error {
+	prev, cur := do(), do()
+	for more() {
+		prev, cur = fmt.Errorf("prev: %w", cur), do()
+		log.Println(cur)
+	}
+	return prev
+}
+
+// cur is the error the last iteration logged.
+func swapReturnsCur(more func() bool) error {
+	prev, cur := do(), do()
+	for more() {
+		prev, cur = cur, do()
+		log.Println(cur) // want `error is logged here`
+	}
+	_ = prev
+	return cur
+}
+
+// p.err holds cur as it stood when the iteration before stored it.
+func swapStored(more func() bool) error {
+	var p struct{ err error }
+	cur := do()
+	for more() {
+		p.err = cur
+		cur = do()
+		log.Println(cur)
+	}
+	return p.err
+}
+
+// ===== A branch the loop condition rules out (#70) =====
+
+// The loop runs only while i < 3, so the log never runs.
+func deadGuard(start int) error {
+	err := do()
+	for i := start; i < 3; i++ {
+		if i >= 3 {
+			log.Println(err)
+			break
+		}
+	}
+	return err
+}
+
+// The loop runs only while i != 0, so the else never runs.
+func deadElse(start int) error {
+	err := do()
+	for i := start; i != 0; i++ {
+		if i != 0 {
+			continue
+		} else {
+			log.Println(err)
+			break
+		}
+	}
+	return err
+}
+
+// i == 2 is in the range the loop runs on.
+func liveGuard(start int) error {
+	err := do()
+	for i := start; i < 3; i++ {
+		if i >= 2 {
+			log.Println(err) // want `error is logged here`
+			break
+		}
+	}
+	return err
+}
+
+// Both branches return, so the step never runs and both tests read start:
+// the else needs start < 4 and start > 3.
+func deadNoStep(start int) error {
+	err := do()
+	for i := start; i < 4; i-- {
+		if i <= 3 {
+			return nil
+		} else {
+			log.Println(err)
+			return err
+		}
+	}
+	return err
+}
+
+// ===== A call back into a function whose flows are being found (#65) =====
+
+func again() bool { return len(os.Args) > 1 }
+
+// flipFirst returns b, or, through the call of itself with the arguments
+// swapped, a. The return that calls itself comes first.
+func flipFirst(a, b error) error { // want flipFirst:"carries p0→r0, carries p1→r0"
+	if again() {
+		return flipFirst(b, a)
+	}
+	return b
+}
+
+// flipLast is flipFirst with its returns in the other order.
+func flipLast(a, b error) error { // want flipLast:"carries p0→r0, carries p1→r0"
+	if again() {
+		return b
+	}
+	return flipLast(b, a)
+}
+
+func callerFlipFirst() error {
+	x := do()
+	y := do()
+	r := flipFirst(x, y)
+	log.Println(r) // want `error is logged here`
+	return x
+}
+
+func callerFlipLast() error {
+	x := do()
+	y := do()
+	r := flipLast(x, y)
+	log.Println(r) // want `error is logged here`
+	return x
+}
+
+// pingA and pingB call each other, and each may return either input.
+func pingA(a, b error) error { // want pingA:"carries p0→r0, carries p1→r0"
+	return pingB(b, a)
+}
+
+func pingB(a, b error) error { // want pingB:"carries p0→r0, carries p1→r0"
+	if again() {
+		return b
+	}
+	return pingA(a, b)
+}
+
+func callerPing() error {
+	x := do()
+	y := do()
+	r := pingA(x, y)
+	log.Println(r) // want `error is logged here`
+	return y
+}

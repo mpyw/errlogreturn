@@ -19,6 +19,12 @@ adds silence in Go or does not occur in the programs the model has:
 * a bound that is not a constant, and so `loop.farHolds` and the bases of `loop.Lin`;
 * a test or a guard on two counters at once, or on a counter plus an offset: the extractor
   folds an offset into the constant.
+
+The file ends with the port of the rule of `checkLive` that a block under branches whose
+conditions contradict never runs (`Prog.dead`), for comparisons of a counter, or of the number
+it starts from, with a constant.
+Go reads `i+1 < 3` and `i >= 3` as comparisons of two values, and finds no contradiction; the
+generated programs compare the counter itself.
 -/
 
 namespace ErrLogReturn
@@ -258,5 +264,34 @@ def Prog.exitsAt (P : Prog) (b h : BlockId) : List (BlockId × BlockId) :=
 /-- `loop.Exits`: the edges the walk from a log call in `b` does not take. -/
 def Prog.exits (P : Prog) (b : BlockId) : List (BlockId × BlockId) :=
   (P.domChain P.n b).flatMap (P.exitsAt b)
+
+/-! ## A log call no run reaches -/
+
+/-- The comparisons of numbers that the branches `b` sits under fix (`checkConditions`): a
+block `d` that dominates `b`, and is entered only from a branch on `x op k`, fixes it to hold
+when `d` is the branch's `yes`. -/
+def Prog.fixedAt (P : Prog) (b : BlockId) : List (ValId × CmpOp × Int × Bool) :=
+  (P.domChain P.n b).filterMap fun d =>
+    match P.preds d with
+    | [p] =>
+      match P.block? p with
+      | some { term := .branch y n, cond := .cmp x op k, .. } =>
+        if y == n then none else some (x, op, k, d == y)
+      | _ => none
+    | _ => none
+
+/-- The value `v` of the counter `x` meets each comparison of it in `fs`. -/
+def meetsAll (fs : List (ValId × CmpOp × Int × Bool)) (x : ValId) (v : Int) : Bool :=
+  fs.all fun (y, op, k, yes) => y != x || op.holds v k == yes
+
+/-- The comparisons that the branches `b` sits under fix contradict: no value of one counter
+meets them all, as `i < 3` and `i >= 3` do, so `b` never runs (`checkLive`, through
+`checkConditions`, #70). If a value meets them all, then the least or the greatest one does,
+or one next to a constant that `!=` leaves out, so the values tried are the constants and
+those next to them. -/
+def Prog.dead (P : Prog) (b : BlockId) : Bool :=
+  let fs := P.fixedAt b
+  fs.any fun (x, _, _, _) =>
+    !fs.any fun (y, _, k, _) => y == x && [k - 1, k, k + 1].any (meetsAll fs x)
 
 end ErrLogReturn

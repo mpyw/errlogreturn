@@ -23,10 +23,10 @@
 //
 // The functions have loops. Most run on a condition that nothing decides; some run a
 // counter from a parameter to a constant, and an if in them may test the counter,
-// which is what the loop-exit rule reads (proof/ErrLogReturn/Loop.lean). The comparison
-// leaves out two kinds of program, and counts them: one with a φ-node that reads
-// a φ-node of a block on a cycle with its own, where the analyzer is wrong
-// (swap_unsound in proof/ErrLogReturn/Fresh.lean), and one whose walk the
+// which is what the loop-exit rule reads (proof/ErrLogReturn/Loop.lean). Some swap two
+// errors round a loop, prev, cur = cur, mk(), where a φ-node reads a φ-node of a block
+// on a cycle with its own (swap_unsound in proof/ErrLogReturn/Fresh.lean). The
+// comparison leaves out one kind of program, and counts it: one whose walk the
 // analyzer would give up for its step budget, which the model does not
 // (reportsWithin_eq).
 //

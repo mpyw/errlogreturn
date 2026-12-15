@@ -59,15 +59,16 @@ var floorMins = map[string]int{
 	// block that defines what was logged, and the next iteration's error is
 	// a new one (`loopWorld_silent`).
 	"silences of the fresh-value rule": 80,
+	// A loop that swaps two errors, prev, cur = cur, mk(), and a log call that
+	// the rule that read an edge by reference would report and the analyzer
+	// does not (`swap_unsound`, #60).
+	"programs with a φ-node that reads a φ-node of its own cycle": 130,
+	"silences of the rule that reads an edge by reference":        1,
 }
 
 // floorMaxs are the most programs of a run of leanDefaultPrograms that the
-// test may leave out of the comparison, by the reason. The phiScc ones are
-// loops that copy one variable into another that the loop also sets: the
-// analyzer is wrong on them (`swap_unsound`), and the generator writes them
-// at random.
+// test may leave out of the comparison, by the reason.
 var floorMaxs = map[string]int{
-	string(leanSkipScc):    450,
 	string(leanSkipBudget): 40,
 }
 
@@ -160,6 +161,14 @@ func (f floorCounts) add(p *leanProgram) {
 	for _, s := range p.answer.Expand {
 		if !reported[s] {
 			f["expanding rule's reports not reported"]++
+		}
+	}
+	if p.answer.PhiCycle {
+		f["programs with a φ-node that reads a φ-node of its own cycle"]++
+	}
+	for _, s := range p.answer.ByRef {
+		if !reported[s] {
+			f["silences of the rule that reads an edge by reference"]++
 		}
 	}
 	if len(p.ex.retLine) >= 2 {

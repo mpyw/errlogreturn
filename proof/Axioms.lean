@@ -30,6 +30,12 @@ import ErrLogReturn
 #print axioms ErrLogReturn.cval_head0
 #print axioms ErrLogReturn.cval_head5
 #print axioms ErrLogReturn.cval_other
+#print axioms ErrLogReturn.dead_cval_other
+#print axioms ErrLogReturn.dead_inv
+#print axioms ErrLogReturn.dead_noStep_silent
+#print axioms ErrLogReturn.dead_silent
+#print axioms ErrLogReturn.dead_some
+#print axioms ErrLogReturn.dead_succ
 #print axioms ErrLogReturn.defBlock_spec
 #print axioms ErrLogReturn.definedAt_spec
 #print axioms ErrLogReturn.doubleWorld_reported
@@ -55,6 +61,7 @@ import ErrLogReturn
 #print axioms ErrLogReturn.inPlace_flows_a
 #print axioms ErrLogReturn.inPlace_flows_b
 #print axioms ErrLogReturn.inPlace_miss
+#print axioms ErrLogReturn.inPlace_stored_sound
 #print axioms ErrLogReturn.inPlaceLateWorld_wf
 #print axioms ErrLogReturn.inPlaceWorld_wf
 #print axioms ErrLogReturn.Instr.callOf_isCall
@@ -72,6 +79,7 @@ import ErrLogReturn
 #print axioms ErrLogReturn.loopWorld_silent
 #print axioms ErrLogReturn.loopWorld_wf
 #print axioms ErrLogReturn.lt4
+#print axioms ErrLogReturn.lt6
 #print axioms ErrLogReturn.lt8
 #print axioms ErrLogReturn.Matches.append
 #print axioms ErrLogReturn.Matches.nil_left
@@ -105,7 +113,6 @@ import ErrLogReturn
 #print axioms ErrLogReturn.nil_side_unsound
 #print axioms ErrLogReturn.nilWorld_unlogged
 #print axioms ErrLogReturn.nilWorld_wf
-#print axioms ErrLogReturn.operand_fresh
 #print axioms ErrLogReturn.order_matters
 #print axioms ErrLogReturn.orderWorld_wf
 #print axioms ErrLogReturn.phi_miss
@@ -138,7 +145,6 @@ import ErrLogReturn
 #print axioms ErrLogReturn.reports_genuine
 #print axioms ErrLogReturn.reportsWithin_eq
 #print axioms ErrLogReturn.reportsWithin_sound
-#print axioms ErrLogReturn.resolved_at
 #print axioms ErrLogReturn.resolved_dst
 #print axioms ErrLogReturn.retry_attempts
 #print axioms ErrLogReturn.retry_cval
@@ -180,8 +186,11 @@ import ErrLogReturn
 #print axioms ErrLogReturn.succs_of_not_lt
 #print axioms ErrLogReturn.suffix_head
 #print axioms ErrLogReturn.suffix_tail
+#print axioms ErrLogReturn.swap_reports_hold
 #print axioms ErrLogReturn.swap_unsound
 #print axioms ErrLogReturn.swap_writes_a
+#print axioms ErrLogReturn.swapCurWorld_wf
+#print axioms ErrLogReturn.swapWorld_wf
 #print axioms ErrLogReturn.Sys.analyze_post
 #print axioms ErrLogReturn.Sys.analyze_sound
 #print axioms ErrLogReturn.Sys.F_carries
@@ -201,7 +210,6 @@ import ErrLogReturn
 #print axioms ErrLogReturn.threeWorld_wf
 #print axioms ErrLogReturn.trace_ne_nil
 #print axioms ErrLogReturn.trace_resolves
-#print axioms ErrLogReturn.trail_reach_later
 #print axioms ErrLogReturn.Trail.last
 #print axioms ErrLogReturn.Trail.length_le
 #print axioms ErrLogReturn.Trail.lt_n

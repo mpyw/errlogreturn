@@ -107,11 +107,24 @@ rebuild_lean() { (cd proof && lake build elrmodel >/dev/null 2>&1); }
 # The walk resolves the φ-nodes of a block it enters to the edge it came in on
 # (checkWalk.enter). Each of these bugs makes it resolve them wrong, or not.
 control "a merge entered after the log takes the first edge" internal/check.go \
-    's/w\.phis\[phi\] = phi\.Edges\[pred\]\n/w.phis[phi] = phi.Edges[0]\n/' \
+    's/w\.path\.Phis\[phi\] = phi\.Edges\[pred\]\n/w.path.Phis[phi] = phi.Edges[0]\n/' \
     go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
 control "a merge entered after the log is not resolved" internal/check.go \
     's/if pred >= 0 && pred < len\(phi\.Edges\) \{/if false \&\& pred >= 0 \&\& pred < len(phi.Edges) {/' \
     go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+# An edge is read as it stood when the walk entered the merge's block
+# (cond.Path.Edge), and a stored value as it stood at the store (walker.written).
+# Read by reference, at the end of the walk, a swap round a loop, prev, cur =
+# cur, mk(), takes the new cur for the old: Fresh.swap_unsound (#60).
+control "an edge is read at the end of the walk" internal/cond/cond.go \
+    's/return e, d - 1, ok/return e, at, ok/' \
+    go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+control "a stored value is read at the end of the walk" internal/walker.go \
+    's/\tw\.at = w\.path\.Ran\(s\.At\.Block\(\), w\.at\)\n//' \
+    go test -count=1 -run '^TestAnalyzer$' .
+control "the Lean port reads an edge at the trail after its block" proof/ErrLogReturn/Walk.lean \
+    's/\| some φ => \(φ\.edge p\)\.map fun e => \(e, p :: rest\)/| some φ => (φ.edge p).map fun e => (e, t :: p :: rest)/' \
+    bash -c 'cd proof && lake build'
 # A merge the walk has not entered stands for itself (walker.visit). The
 # rejected rule expanded it to all of its edges: Phi.expand_unsound.
 control "a merge the walk has not entered stands for all its edges" internal/walker.go \
@@ -121,10 +134,10 @@ control "a merge the walk has not entered stands for all its edges" internal/wal
 # follows every edge of a branch, and a block it entered again for another
 # state of what was logged is not skipped (checkSeen).
 control "a return is read without the resolved merges" internal/check.go \
-    's/(c\.walkerErrs\(fn, \[\]ssa\.Value\{r\}, ret, )phis(, via, along\))/${1}nil${2}/' \
+    's/(c\.walkerErrs\(fn, \[\]ssa\.Value\{r\}, ret, )path(, via, along\))/${1}nil${2}/' \
     go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
 control "the walk follows only the first edge of a branch" internal/check.go \
-    's/for _, s := range cond\.Succs\(b, w\.phis, known\) \{/for _, s := range cond.Succs(b, w.phis, known)[:min(1, len(b.Succs))] {/' \
+    's/for _, s := range cond\.Succs\(b, &w\.path, known\) \{/for _, s := range cond.Succs(b, \&w.path, known)[:min(1, len(b.Succs))] {/' \
     go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
 control "a block is seen once whatever the path has done" internal/check.go \
     's/return checkSeen\{b: s, hash: h\}/return checkSeen{b: s}/' \
@@ -189,6 +202,11 @@ control "the generator writes no counted loop" internal/leanwalk/gen_test.go \
 control --lean "the Lean model reports with the rejected rule that takes every exit of a loop" proof/Main.lean \
     's/\("reports", toJson \(P\.reports\.map/("reports", toJson ((P.reportsWith true false).map/' \
     go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+# A log call under branches whose comparisons of a counter contradict never runs, and is not
+# reported (checkConditions, Prog.dead, #70).
+control "a log call under contradicting comparisons of a counter is a log site" internal/check.go \
+    's/if _, ok := checkConditions\(b\); !ok \{/if _, ok := checkConditions(b); false \&\& !ok {/' \
+    go test -count=1 -run '^TestAnalyzer$' .
 # The proofs state the rule's reading of a retry loop. A port that reads the last value of
 # the counter wrong fails them, before the differential test runs.
 control "the Lean port keeps an exit whatever the guard says on the last attempt" proof/ErrLogReturn/Loop.lean \
@@ -283,8 +301,13 @@ control "the extractor reads the result of a helper as a fresh error" internal/l
     's/if id, ok := ids\[in\]; ok \{\n(\t+)call\["dst"\] = id\n/if id, ok := ids[in]; ok {\n${1}blk.Body = append(blk.Body, map[string]any{"call": id})\n/' \
     go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
 control "the generator keeps no result of a call" internal/leanwalk/gen_test.go \
-    's/if s\.kind == genCallFn && g\.acyclic \{/if false {/' \
+    's/if s\.kind == genCallFn \{/if false {/' \
     go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+# flows is the least table the rule keeps: a call back into a function whose flows are being
+# found reads them again until they stop changing (summaryFlows, inPlace_miss, #65).
+control "a call back into a function whose flows are being found reads them once" internal/summary.go \
+    's/for changed := true; fr\.low == d && changed; \{/for changed := false; fr.low == d \&\& changed; {/' \
+    go test -count=1 -run '^TestAnalyzer$' .
 control --lean "the Lean model's flows read a φ-node by every edge" proof/Main.lean \
     's/\("may", toJson \(S\.flowsAll g k\)\)/("may", toJson (S.mustFlows S.flowsAll g k))/' \
     go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk

@@ -33,6 +33,10 @@ attempt is the last, its error was never logged, and `return err` hands that one
   and the dominators of a program with a variable bound are not computed here.
 * `loop_exit_naive`: the rejected rule, which takes every exit, reports `retry 3 .ne 3`, the
   loop that gives up on its last attempt without logging it. No run of it returns what it logged.
+* `dead_silent`: a log call under `if i >= 3` in a loop that runs while `i < 3` is not reported,
+  though the rule that reads no condition reports it, and no run reaches it (#70).
+* `dead_noStep_silent`: the same for a loop whose step never runs, whose test reads the number
+  the counter starts from, as `checkConditions` reads it.
 -/
 
 namespace ErrLogReturn
@@ -585,5 +589,131 @@ theorem exits_only_silence (P : Prog) (b i : Nat) (v : ValId)
   rw [List.findSome?_isSome_iff] at h ⊢
   obtain ⟨w, hw, hh⟩ := h
   exact ⟨w, walksIn_mono _ _ _ _ _ hw, hh⟩
+
+/-! ## A branch the loop condition rules out
+
+    err := call()
+    for i := 0; i < 3; i++ {
+        if i >= 3 { log(err); break }
+    }
+    return err
+
+The log call never runs: the loop runs only while `i < 3`. The walk from it reaches
+`return err`, so the rule that reads no condition reports it (#70). The analyzer does not: the
+comparisons that the branches the log sits under fix contradict (`Prog.dead`). -/
+
+/-- 0: `err`; 1: the head, with the counter `i` (2); 2: the guard; 3: the log; 4: the latch;
+5: `return err`. -/
+def deadWorld : Prog where
+  blocks := [
+    { phis := [], body := [.call 1], term := .jump 1 },
+    { phis := [], body := [], term := .branch 2 5,
+      cond := .cmp 2 .lt 3, counters := [⟨2, [(0, .const 0), (4, .add 1)]⟩] },
+    { phis := [], body := [], term := .branch 3 4, cond := .cmp 2 .ge 3 },
+    { phis := [], body := [.log 1], term := .jump 5 },
+    { phis := [], body := [], term := .jump 1 },
+    { phis := [], body := [], term := .ret (some 1) } ]
+
+theorem lt6 (q : Nat) (h : q < 6) : q = 0 ∨ q = 1 ∨ q = 2 ∨ q = 3 ∨ q = 4 ∨ q = 5 := by omega
+
+theorem dead_succ {p t : BlockId} (h : t ∈ deadWorld.succs p) :
+    (p = 0 ∧ t = 1) ∨ (p = 1 ∧ (t = 2 ∨ t = 5)) ∨ (p = 2 ∧ (t = 3 ∨ t = 4)) ∨
+    (p = 3 ∧ t = 5) ∨ (p = 4 ∧ t = 1) := by
+  by_cases hp : p < 6
+  · rcases lt6 p hp with rfl | rfl | rfl | rfl | rfl | rfl <;>
+      simp_all [Prog.succs, Prog.block?, deadWorld, Term.succs]
+  · have : deadWorld.block? p = none := by
+      unfold Prog.block? deadWorld
+      apply List.getElem?_eq_none
+      simp only [List.length_cons, List.length_nil]
+      exact Nat.le_of_not_lt hp
+    simp [Prog.succs, this] at h
+
+theorem dead_cval_other {t : BlockId} (ht : t = 2 ∨ t = 3 ∨ t = 4 ∨ t = 5)
+    (rest : List BlockId) : deadWorld.cval 2 (t :: rest) = deadWorld.cval 2 rest := by
+  rcases ht with rfl | rfl | rfl | rfl <;> simp [Prog.cval, Prog.block?, deadWorld]
+
+theorem dead_some {q : BlockId} {τ : List BlockId} (hq : q ≠ 0)
+    (h : q :: τ = [0] ∨ (deadWorld.cval 2 (q :: τ)).isSome) : (deadWorld.cval 2 (q :: τ)).isSome := by
+  rcases h with h | h
+  · simp at h; exact absurd h.1 hq
+  · exact h
+
+/-- On every run the counter has a value once the run is past the entry, and no run is in the
+log's block. -/
+theorem dead_inv {τ : List BlockId} (h : Run deadWorld τ) :
+    (τ = [0] ∨ (deadWorld.cval 2 τ).isSome) ∧ τ.head? ≠ some 3 := by
+  induction h with
+  | entry => exact ⟨Or.inl rfl, by decide⟩
+  | @step p t τ h1 hs hc ih =>
+    rcases dead_succ hs with ⟨rfl, rfl⟩ | ⟨rfl, rfl | rfl⟩ | ⟨rfl, rfl | rfl⟩ | ⟨rfl, rfl⟩ |
+      ⟨rfl, rfl⟩
+    · exact ⟨Or.inr (by simp [Prog.cval, Prog.block?, deadWorld]), by simp⟩
+    · exact ⟨Or.inr (by rw [dead_cval_other (by decide)]; exact dead_some (by decide) ih.1),
+        by simp⟩
+    · exact ⟨Or.inr (by rw [dead_cval_other (by decide)]; exact dead_some (by decide) ih.1),
+        by simp⟩
+    · -- The guard `i >= 3` holds where the head let `i < 3` in.
+      exfalso
+      obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (dead_some (by decide) ih.1)
+      cases h1 with
+      | step h1' hs1 hc1 =>
+        rename_i q τ'
+        rcases dead_succ hs1 with ⟨_, h⟩ | ⟨rfl, _⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;>
+          try exact absurd h (by decide)
+        have hv' : deadWorld.cval 2 (1 :: τ') = some v := by
+          rw [← dead_cval_other (Or.inl rfl)]; exact hv
+        simp only [Prog.canTake, Prog.block?, deadWorld] at hc hc1 hv hv'
+        simp only [List.getElem?_cons_succ, List.getElem?_cons_zero] at hc hc1
+        rw [hv] at hc
+        rw [hv'] at hc1
+        simp [CmpOp.holds] at hc hc1
+        omega
+    · exact ⟨Or.inr (by rw [dead_cval_other (by decide)]; exact dead_some (by decide) ih.1),
+        by simp⟩
+    · exact ⟨Or.inr (by rw [dead_cval_other (by decide)]; exact dead_some (by decide) ih.1),
+        by simp⟩
+    · refine ⟨Or.inr ?_, by simp⟩
+      obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (dead_some (by decide) ih.1)
+      simp [Prog.cval, Prog.block?, deadWorld] at hv ⊢
+      simp [hv]
+
+/-- **A branch the loop condition rules out is not a log site** (#70). The program is well
+formed, its log block is dead, and the analyzer is silent. The rule that reads no condition
+reports the log call, and no run that the counter allows reaches it. -/
+theorem dead_silent :
+    deadWorld.wfB = true ∧ deadWorld.dead 3 = true ∧ deadWorld.reports = [] ∧
+    (deadWorld.sites.filterMap fun (b, i, v) => deadWorld.reportWith true true b i v) ≠ [] ∧
+    ∀ τ, Run deadWorld τ → τ.head? ≠ some 3 :=
+  ⟨by decide, by decide, by decide, by decide, fun _ h => (dead_inv h).2⟩
+
+/-! ## A loop whose step never runs
+
+    err := call()
+    for i := s; i < 4; i-- {
+        if i <= 3 { return nil } else { log(err); return err }
+    }
+    return err
+
+Both branches of the body return, so the step never runs and there is no counter: both tests
+read `s`. The else needs `s < 4` and `s > 3`, so it never runs. -/
+
+/-- 0: `err`, and the test `s < 4` of `s` (2); 1: the test `s <= 3`; 2: `return nil`;
+3: the log and `return err`; 4: `return err`. -/
+def noStepWorld : Prog where
+  blocks := [
+    { phis := [], body := [.call 1], term := .branch 1 4, cond := .cmp 2 .lt 4 },
+    { phis := [], body := [], term := .branch 2 3, cond := .cmp 2 .le 3 },
+    { phis := [], body := [], term := .ret none },
+    { phis := [], body := [.log 1], term := .ret (some 1) },
+    { phis := [], body := [], term := .ret (some 1) } ]
+
+/-- **A branch on the number a counter starts from is read too**. The program is well formed,
+its log block is dead, and the analyzer is silent, though the rule that reads no condition
+reports the log call. -/
+theorem dead_noStep_silent :
+    noStepWorld.wfB = true ∧ noStepWorld.dead 3 = true ∧ noStepWorld.reports = [] ∧
+    (noStepWorld.sites.filterMap fun (b, i, v) => noStepWorld.reportWith true true b i v) ≠ [] :=
+  ⟨by decide, by decide, by decide, by decide⟩
 
 end ErrLogReturn

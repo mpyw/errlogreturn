@@ -9,6 +9,7 @@ import (
 
 	"golang.org/x/tools/go/ssa"
 
+	"github.com/mpyw/errlogreturn/internal/cond"
 	"github.com/mpyw/errlogreturn/internal/store"
 	"github.com/mpyw/errlogreturn/internal/typeutil"
 )
@@ -51,8 +52,10 @@ type walkerBook struct {
 type walker struct {
 	c   *checker
 	idx *store.Index
-	// phis resolves a φ-node to the edge a path took.
-	phis map[*ssa.Phi]ssa.Value
+	// path resolves a φ-node to the edge a forward walk took.
+	path *cond.Path
+	// at is the point of the path the value being visited is read at.
+	at int
 	// leaf is a call not traced through: its callee logs what it returns.
 	leaf ssa.Value
 	// along is the path a forward walk took to the read, or nil.
@@ -95,12 +98,15 @@ type walkerMust struct {
 const walkerMaxMeets = 4096
 
 // walkerSeen keys a visit. The contents of memory depend on where they are
-// read, so a read is keyed by the reading instruction and the path too.
+// read, so a read is keyed by the reading instruction and the path too. A
+// value is keyed by the point of the forward walk it is read at, which decides
+// the φ-nodes it resolves.
 type walkerSeen struct {
 	v     ssa.Value
 	at    ssa.Instruction
 	path  string
 	whole bool
+	point int
 }
 
 // walkerIndex indexes the writes in fn, once.
@@ -119,15 +125,16 @@ func (c *checker) walkerIndex(fn *ssa.Function) *store.Index {
 }
 
 // walkerErrs traces vs, as read by instruction at in fn, and returns the
-// error-typed values they are made from. phis resolves the φ-nodes a path has
-// chosen and may be nil; leaf, when set, is a call not traced through; along,
-// when set, is the path a forward walk took to at, which memory is read
-// along.
+// error-typed values they are made from. path resolves the φ-nodes a forward
+// walk has chosen, and vs are read at its end; it may be nil. leaf, when set,
+// is a call not traced through; along, when set, is the path a forward walk
+// took to at, which memory is read along.
 //
 //declscope:shared
-func (c *checker) walkerErrs(fn *ssa.Function, vs []ssa.Value, at ssa.Instruction, phis map[*ssa.Phi]ssa.Value, leaf ssa.Value, along *store.Along) map[walkerOrigin]bool {
-	w := c.newWalker(fn, phis, leaf, false)
+func (c *checker) walkerErrs(fn *ssa.Function, vs []ssa.Value, at ssa.Instruction, path *cond.Path, leaf ssa.Value, along *store.Along) map[walkerOrigin]bool {
+	w := c.newWalker(fn, path, leaf, false)
 	w.along = along
+	w.at = cond.End
 	return w.trace(vs, at).errs
 }
 
@@ -205,18 +212,18 @@ func (w *walker) meet(key walkerSeen, alts []func(*walker)) {
 	maps.Copy(w.inputs, common)
 }
 
-// newWalker starts a trace in fn. phis and leaf may be nil.
-func (c *checker) newWalker(fn *ssa.Function, phis map[*ssa.Phi]ssa.Value, leaf ssa.Value, expand bool) *walker {
-	return c.newWalkerOn(c.walkerIndex(fn), phis, leaf, expand)
+// newWalker starts a trace in fn. path and leaf may be nil.
+func (c *checker) newWalker(fn *ssa.Function, path *cond.Path, leaf ssa.Value, expand bool) *walker {
+	return c.newWalkerOn(c.walkerIndex(fn), path, leaf, expand)
 }
 
 // newWalkerOn starts a trace over the writes idx holds.
-func (c *checker) newWalkerOn(idx *store.Index, phis map[*ssa.Phi]ssa.Value, leaf ssa.Value, expand bool) *walker {
+func (c *checker) newWalkerOn(idx *store.Index, path *cond.Path, leaf ssa.Value, expand bool) *walker {
 	return &walker{
 		c:      c,
 		idx:    idx,
 		hits:   make(map[walkerSeen]bool),
-		phis:   phis,
+		path:   path,
 		leaf:   leaf,
 		expand: expand,
 		seen:   make(map[walkerSeen]bool),
@@ -249,7 +256,7 @@ func (w *walker) visit(v ssa.Value, at ssa.Instruction, whole bool) {
 	if v == nil || typeutil.Inert(v.Type()) {
 		return
 	}
-	k := walkerSeen{v: v, whole: whole}
+	k := walkerSeen{v: v, whole: whole, point: w.at}
 	if store.Variable(v) {
 		k.at = at
 	}
@@ -265,9 +272,14 @@ func (w *walker) visit(v ssa.Value, at ssa.Instruction, whole bool) {
 		w.inputs[v] = true
 		w.mark(v)
 	case *ssa.Phi:
-		switch e, ok := w.phis[v]; {
+		// The edge is read as it stood when the walk entered the block:
+		// `prev, cur = cur, mk()` hands prev the cur of the iteration before.
+		switch e, point, ok := w.path.Edge(v, w.at); {
 		case ok:
+			was := w.at
+			w.at = point
 			w.value(e, v)
+			w.at = was
 		case w.must != nil:
 			alts := make([]func(*walker), len(v.Edges))
 			for i, e := range v.Edges {
@@ -532,7 +544,7 @@ func (w *walker) read(root ssa.Value, path []int, at ssa.Instruction) {
 	if len(path) > walkerMaxPath {
 		return
 	}
-	k := walkerSeen{v: root, at: at, path: fmt.Sprint(path)}
+	k := walkerSeen{v: root, at: at, path: fmt.Sprint(path), point: w.at}
 	if w.seen[k] {
 		return
 	}
@@ -606,11 +618,16 @@ func (w *walker) readMust(k walkerSeen, r store.Reach, root ssa.Value, path []in
 
 // written visits what write s put into the memory read at path by at.
 func (w *walker) written(s store.Write, path []int, at ssa.Instruction) {
+	// The value was stored when the walk last ran the write's block, and
+	// is read as it stood there.
+	was := w.at
+	w.at = w.path.Ran(s.At.Block(), w.at)
 	if len(s.Path) < len(path) {
 		w.project(s.Val, path[len(s.Path):], at)
 	} else {
 		w.value(s.Val, s.At)
 	}
+	w.at = was
 }
 
 // entry visits what the memory at root and path held when the function was

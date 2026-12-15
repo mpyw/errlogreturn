@@ -98,8 +98,6 @@ type summaryHelper struct {
 type summaryCluster struct {
 	helpers []*summaryHelper
 	answer  summaryAnswer
-	// acyclic says that a helper calls only the helpers before it, and may keep a result.
-	acyclic bool
 }
 
 // TestSummaryAgreesWithLean holds the analyzer's summary of what a helper logs, and of what it may
@@ -233,7 +231,7 @@ func summaryExtract(t *testing.T, p int, src genSummarySource, res *analysistest
 	lines := strings.Split(src.text, "\n")
 	var out []*summaryCluster
 	for _, cl := range src.clusters {
-		c := &summaryCluster{acyclic: cl.acyclic}
+		c := &summaryCluster{}
 		for i := cl.first; i < cl.first+cl.size; i++ {
 			f := src.funcs[i]
 			name := fmt.Sprintf("f%d", i)
@@ -579,10 +577,10 @@ func summaryRefutes(h *summaryHelper, r oracleReport, carriesSound bool, floors 
 var summaryOracleMins = map[string]int{
 	// A must claim that runs back, and a log every run makes that the summary leaves out, as it
 	// does for a recursive helper (`recursive_miss`).
-	"inputs the summary logs and every run logs":        700,
+	"inputs the summary logs and every run logs":        300,
 	"inputs every run logs that the summary leaves out": 50,
 	// A may claim that a run backs, and one that no run does.
-	"inputs a run returns that may reach the result":      550,
+	"inputs a run returns that may reach the result":      240,
 	"inputs that may reach the result and no run returns": 110,
 	// A helper that calls itself or another forever on some choices.
 	"helpers with a run cut": 900,

@@ -54,7 +54,6 @@ type oracleReport struct {
 	Runs     int      `json:"runs"`
 	Cut      int      `json:"cut"`
 	Pairs    [][2]int `json:"pairs"`
-	Reached  []int    `json:"reached"`
 	Logged   []int    `json:"logged"`
 	Returned []int    `json:"returned"`
 }

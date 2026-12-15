@@ -258,3 +258,30 @@ func TestComparable(t *testing.T) {
 		t.Error("comparableValues")
 	}
 }
+
+func TestRan(t *testing.T) {
+	sp := testBuild(t, `package p
+func g() {}
+func F(x int) {
+	if x > 0 { g() }
+	if x > 1 { g() }
+}`)
+	bs := sp.Func("F").Blocks
+	p := &Path{Depth: map[*ssa.BasicBlock]int{bs[1]: 1, bs[2]: 3}}
+	for _, c := range []struct {
+		name string
+		b    *ssa.BasicBlock
+		want int
+	}{
+		{"entered by the read", bs[1], 1},
+		{"entered after the read, so last ran before the walk", bs[2], 0},
+		{"not entered", bs[3], 0},
+	} {
+		if got := p.Ran(c.b, 2); got != c.want {
+			t.Errorf("%s: Ran = %d, want %d", c.name, got, c.want)
+		}
+	}
+	if got := (*Path)(nil).Ran(bs[1], 2); got != 2 {
+		t.Errorf("nil path: Ran = %d, want 2", got)
+	}
+}
