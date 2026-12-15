@@ -50,7 +50,9 @@ func (p *Path) Edge(x *ssa.Phi, at int) (ssa.Value, int, bool) {
 
 // Ran is the point at which block b last ran, for a read at the point at:
 // where the walk entered it, or the start, for a block the walk has not
-// entered by then.
+// entered by then. A path enters a block once, so a block it enters after at
+// last ran before the walk started, as a store in the iteration before does
+// for a load the walk reads round a loop.
 func (p *Path) Ran(b *ssa.BasicBlock, at int) int {
 	if p == nil {
 		return at
