@@ -23,6 +23,9 @@ if ! [[ $shard =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] || [ "${BASH_REMATCH[1]}" -gt
 fi
 shard_k=${BASH_REMATCH[1]} shard_n=${BASH_REMATCH[2]}
 place=0 ran=0
+# ELR_CONTROLS_FILTER, a bash regex, runs only the controls of the shard whose
+# name, file, bug or command it matches, such as Sys\.lean|gen_test\.go.
+filter=${ELR_CONTROLS_FILTER:-}
 
 # control [--lean] <name> <file> <perl substitution> <command that must fail>
 #
@@ -33,6 +36,9 @@ place=0 ran=0
 control() {
     place=$((place + 1))
     if [ $(((place - 1) % shard_n + 1)) -ne "$shard_k" ]; then
+        return
+    fi
+    if [ -n "$filter" ] && ! [[ "$*" =~ $filter ]]; then
         return
     fi
     ran=$((ran + 1))
@@ -232,7 +238,7 @@ control "the helpers are summarized from the last to the first" internal/run.go 
     's/for _, fn := range fns \{\n\t\tc\.summary\(fn\)\n\t\}/for _, fn := range slices.Backward(fns) {\n\t\tc.summary(fn)\n\t}/' \
     go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
 control "the generator writes no call of a helper other than itself" internal/leanwalk/gen_test.go \
-    's/callee := g\.r\.IntN\(len\(g\.cluster\)\)\n/callee := g.self\n/' \
+    's/callee := g\.r\.IntN\(n\)\n/callee := g.self\n/' \
     go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
 control "the generator writes clusters of one helper" internal/leanwalk/gen_test.go \
     's/\[\]int\{1, 1, 1, 2, 2, 2, 3, 3, 4\}\[r\.IntN\(9\)\]/1/' \
@@ -256,13 +262,42 @@ control "the Lean port counts a call of the function itself" proof/ErrLogReturn/
     's/\| \.callSelf a => self && carries a/| .callSelf a => carries a/' \
     bash -c 'cd proof && lake build'
 control "the Lean port counts a call to a helper whatever it hands over" proof/ErrLogReturn/Sys.lean \
-    's/(\| \.callFn h args => \(List\.range args\.length\)\.any fun k => v h k) && argCarries carries args k/$1/' \
+    's/(\| \.callFn h args _ => \(List\.range args\.length\)\.any fun k => v h k) && argCarries carries args k/$1/' \
     bash -c 'cd proof && lake build'
 control "the Lean port reads a helper that is not summarized as logging every input" proof/ErrLogReturn/Sys.lean \
     's/(\| some l => l\.getD k false\n  \| none => )false/${1}true/' \
     bash -c 'cd proof && lake build'
 control "the Lean port summarizes a helper again while it is being summarized" proof/ErrLogReturn/Sys.lean \
     's/if \(m\.get\? g\)\.isSome \|\| stack\.contains g then m/if (m.get? g).isSome then m/' \
+    bash -c 'cd proof && lake build'
+
+# A helper's summary says which inputs may reach its result (flows), and a call
+# result is read through the callee's flows (walker.call, calleeFlows).
+# TestSummaryAgreesWithLean holds that to the model (Flows.lean, flows_sound): a
+# φ-node reaches what any edge reaches, a result what a flowing argument
+# reaches, and a logged result counts for logs by that may-flow (pick_unsound, #62).
+control "a call result reaches no input" internal/walker.go \
+    's/whole, fields := w\.c\.calleeFlows\(call, idx\)\n\tfor _, in := range whole \{/whole, fields := w.c.calleeFlows(call, idx)\n\tfor _, in := range whole[:0] {/' \
+    go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+control "the extractor reads the result of a helper as a fresh error" internal/leanwalk/extract_test.go \
+    's/if id, ok := ids\[in\]; ok \{\n(\t+)call\["dst"\] = id\n/if id, ok := ids[in]; ok {\n${1}blk.Body = append(blk.Body, map[string]any{"call": id})\n/' \
+    go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+control "the generator keeps no result of a call" internal/leanwalk/gen_test.go \
+    's/if s\.kind == genCallFn && g\.acyclic \{/if false {/' \
+    go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+control --lean "the Lean model's flows read a φ-node by every edge" proof/Main.lean \
+    's/\("may", toJson \(S\.flowsAll g k\)\)/("may", toJson (S.mustFlows S.flowsAll g k))/' \
+    go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+control --lean "the Lean model's summary reads a logged call result as carrying nothing" proof/Main.lean \
+    's/\("must", toJson \(view g k\)\)/("must", toJson (S.noResultLogs view g k))/' \
+    go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+# The proofs state the flows rule (flows_sound). A port that drops the call
+# result, or follows one edge of a φ-node, fails them before the test runs.
+control "the Lean port's flows read no call result" proof/ErrLogReturn/Sys.lean \
+    's/(P\.flowsFrom v p n e\.2\)) \|\|\n      P\.resultAny x fun h args =>\n        \(List\.range args\.length\)\.any fun k => v h k && argCarries \(P\.flowsFrom v p n\) args k/$1/' \
+    bash -c 'cd proof && lake build'
+control "the Lean port's flows follow the first edge of a φ-node" proof/ErrLogReturn/Sys.lean \
+    's/φ\.dst == x && φ\.edges\.any fun e => P\.flowsFrom v p n e\.2/φ.dst == x \&\& (φ.edges.take 1).any fun e => P.flowsFrom v p n e.2/' \
     bash -c 'cd proof && lake build'
 
 echo

@@ -20,8 +20,9 @@ reports an error that no run logs and returns.
 
 namespace ErrLogReturn
 
-/-- A log call, or a call of the function itself, reads a value a call or a φ-node of an
-earlier point made: none precedes the call that defines its argument in the same block. -/
+/-- A log call, or a call of a function, reads a value a call or a φ-node of an earlier point
+made: none precedes the call that defines its argument in the same block, and a call does not read
+its own result (`r := h(r)`). -/
 def Block.orderOk (b : Block) : Bool :=
   go b.body
 where
@@ -29,7 +30,8 @@ where
     | [] => true
     | .log a :: rest => !(rest.filterMap Instr.callDst).contains a && go rest
     | .callSelf a :: rest => !(rest.filterMap Instr.callDst).contains a && go rest
-    | .callFn _ args :: rest => args.all (fun a => !(rest.filterMap Instr.callDst).contains a) && go rest
+    | .callFn _ args dst :: rest =>
+      args.all (fun a => dst != some a && !(rest.filterMap Instr.callDst).contains a) && go rest
     | .call _ :: rest => go rest
 
 /-- The block that defines `x`. -/
@@ -56,7 +58,7 @@ def Prog.checkUses (P : Prog) : Bool :=
       && blk.body.all (fun i => match i with
           | .log a => P.definedAt a t
           | .callSelf a => P.definedAt a t
-          | .callFn _ args => args.all fun a => P.definedAt a t
+          | .callFn _ args _ => args.all fun a => P.definedAt a t
           | .call _ => true)
       && (match blk.term with
           | .ret (some w) => P.definedAt w t
@@ -168,7 +170,7 @@ structure WF (P : Prog) : Prop where
   callSelfDom : ∀ t blk a, P.block? t = some blk → Instr.callSelf a ∈ blk.body →
     ∃ q blk', P.block? q = some blk' ∧ a ∈ blk'.defs ∧ P.Dom q t
   /-- An argument of a call of another function is defined where the call is. -/
-  callFnDom : ∀ t blk g args a, P.block? t = some blk → Instr.callFn g args ∈ blk.body → a ∈ args →
+  callFnDom : ∀ t blk g args dst a, P.block? t = some blk → Instr.callFn g args dst ∈ blk.body → a ∈ args →
     ∃ q blk', P.block? q = some blk' ∧ a ∈ blk'.defs ∧ P.Dom q t
   retDom : ∀ t blk a, P.block? t = some blk → blk.term = .ret (some a) →
     ∃ q blk', P.block? q = some blk' ∧ a ∈ blk'.defs ∧ P.Dom q t
