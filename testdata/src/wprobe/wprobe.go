@@ -2,9 +2,9 @@
 // through a shape that summaryWrites must list, so the caller that logs the
 // error stored there, hands the memory over, and returns it is silent. A write
 // through a call back into a function being summarized that hands it an
-// interface, through a variable stored one input and then another, through a
-// pointer a call returns, and through append are still missed, and their
-// callers are still reported.
+// interface, through a variable stored one input and then another, through an
+// interface stored in a local struct, through a pointer a call returns, and
+// through append are still missed, and their callers are still reported.
 package wprobe
 
 import (
@@ -159,8 +159,9 @@ func directCaller() error {
 	return t.err
 }
 
-// an interface stored into a local field and written through.
-func ifStoreW(e any) { // want ifStoreW:`^writes p0\.0$`
+// an interface stored into a local field and written through: missed
+// (ifaceStore_miss).
+func ifStoreW(e any) {
 	var s struct{ v any }
 	s.v = e
 	s.v.(*T).err = nil
@@ -169,14 +170,14 @@ func ifStoreW(e any) { // want ifStoreW:`^writes p0\.0$`
 func ifStoreCaller() error {
 	var t T
 	t.err = do()
-	log.Println(t.err)
+	log.Println(t.err) // want `error is logged here`
 	ifStoreW(&t)
 	return t.err
 }
 
 // an interface stored into a local field and written through at another
-// field.
-func ifStoreNextW(e any) { // want ifStoreNextW:`^writes p0\.1$`
+// field: missed as well.
+func ifStoreNextW(e any) {
 	var s struct{ v any }
 	s.v = e
 	s.v.(*T).next = nil

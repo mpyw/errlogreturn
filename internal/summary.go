@@ -337,29 +337,28 @@ func (c *checker) summaryWrites(fn *ssa.Function, ins []ssa.Value) [][][]int {
 	if len(pos) == 0 {
 		return out
 	}
-	// Local memory an input is stored to, below a local variable and through
-	// no loaded pointer, holds the input there, as a closure's capture or a
-	// struct field does: the last input stored at that path, in block order.
-	// A write through what is loaded from that place writes the input. A
-	// variable stored one input and then another is the last alone, which
-	// misses a write through the first (alias_miss).
-	alias := make(map[ssa.Value][]summaryAlias)
+	// A local variable an input is copied into, as a closure's capture is,
+	// is the input under another name: the last input stored to it, in
+	// block order. A write through it writes the input, and a store to the
+	// whole variable only replaces the copy. A variable stored one input and
+	// then another is the last alone, which misses a write through the first
+	// (alias_miss). An interface stored in a local struct is no copy, and a
+	// write through it after a load is missed (ifaceStore_miss).
+	alias := make(map[ssa.Value]int)
 	var locals []ssa.Value
 	for _, b := range fn.Blocks {
 		for _, in := range b.Instrs {
 			switch in := in.(type) {
 			case *ssa.Store:
-				i, ok := pos[typeutil.Unbox(in.Val)]
+				a, ok := in.Addr.(*ssa.Alloc)
 				if !ok {
 					continue
 				}
-				r, p := store.Locate(in.Addr)
-				if _, local := r.(*ssa.Alloc); local && !slices.Contains(p, store.Deref) {
-					if alias[r] == nil {
-						locals = append(locals, r)
+				if i, ok := pos[in.Val]; ok {
+					if _, seen := alias[a]; !seen {
+						locals = append(locals, a)
 					}
-					alias[r] = slices.DeleteFunc(alias[r], func(a summaryAlias) bool { return slices.Equal(a.path, p) })
-					alias[r] = append(alias[r], summaryAlias{path: p, in: i})
+					alias[a] = i
 				}
 			case *ssa.Phi:
 				locals = append(locals, in)
@@ -367,9 +366,9 @@ func (c *checker) summaryWrites(fn *ssa.Function, ins []ssa.Value) [][][]int {
 		}
 	}
 	// add adds the path below root to the input root names: the input
-	// itself, each input a φ-node's edges reach, or the input local memory
-	// holds where the path first loads a pointer. seen holds the φ-nodes
-	// being followed, so a cycle of them ends.
+	// itself, each input a φ-node's edges reach, or the input a variable is
+	// a copy of, where the path loads it. seen holds the φ-nodes being
+	// followed, so a cycle of them ends.
 	var add func(root ssa.Value, path []int, seen []ssa.Value)
 	add = func(root ssa.Value, path []int, seen []ssa.Value) {
 		if i, ok := pos[root]; ok {
@@ -387,12 +386,8 @@ func (c *checker) summaryWrites(fn *ssa.Function, ins []ssa.Value) [][][]int {
 			}
 			return
 		}
-		if k := slices.Index(path, store.Deref); k >= 0 {
-			for _, a := range alias[root] {
-				if store.Same(a.path, path[:k]) {
-					out[a.in] = summaryAddPath(out[a.in], path[k+1:])
-				}
-			}
+		if i, ok := alias[root]; ok && len(path) > 0 && path[0] == store.Deref {
+			out[i] = summaryAddPath(out[i], path[1:])
 		}
 	}
 	idx := c.walkerIndex(fn)
@@ -422,13 +417,12 @@ func (c *checker) summaryWrites(fn *ssa.Function, ins []ssa.Value) [][][]int {
 					hit(w.Val, w.Path)
 				}
 			case *ssa.Store:
-				// A store to the whole of a local variable that holds an
-				// input, as a cursor that steps from it does, is read
-				// through alias, and loses nothing.
-				if slices.ContainsFunc(alias[in.Addr], func(a summaryAlias) bool { return len(a.path) == 0 }) {
-					break
+				// A store to a local variable that holds an input, as a
+				// cursor that steps from it does, is read through alias,
+				// and loses nothing.
+				if _, a := alias[in.Addr]; !a {
+					lose(in.Val)
 				}
-				lose(in.Val)
 			case *ssa.MakeClosure:
 				// A closure writes what its own summary says it does.
 				for _, w := range c.calleeClosureWrites(in) {
@@ -449,13 +443,6 @@ func (c *checker) summaryWrites(fn *ssa.Function, ins []ssa.Value) [][][]int {
 		}
 	}
 	return out
-}
-
-// summaryAlias is an input stored to local memory, at path below the local
-// variable.
-type summaryAlias struct {
-	path []int
-	in   int
 }
 
 // summaryAddField adds ff to fields, unless a flow from the same input to the

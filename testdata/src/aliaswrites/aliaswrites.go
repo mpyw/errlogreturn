@@ -89,8 +89,10 @@ func callerW4() error {
 	return a.err
 }
 
-// W5: local struct of interfaces; only b written.
-func twoIface(p, q any) { // want twoIface:`^writes p1\.0$`
+// W5: local struct of interfaces; only b written. An interface stored in a
+// local struct is no copy of the input, so the write is missed
+// (ifaceStore_miss) and the caller is reported either way.
+func twoIface(p, q any) {
 	var s struct{ a, b any }
 	ps := &s
 	ps.a = p
@@ -215,4 +217,40 @@ func callerW12() error {
 	log.Println(a.err) // want "error is logged here"
 	phiAlias(a, &T{})
 	return a.err
+}
+
+// W13: an interface stored in a local struct, overwritten by a fresh T, and
+// written through: e is not written (q74b review of #68). Read as on main,
+// an interface stored in a local struct writes nothing.
+type ibox struct{ v any }
+
+func overwriteFresh(e any) {
+	var s ibox
+	s.v = e
+	s.v = &T{}
+	s.v.(*T).err = nil
+	_ = &s
+}
+
+func callerW13() error {
+	t := &T{err: mk()}
+	log.Println(t.err) // want "error is logged here"
+	overwriteFresh(t)
+	return t.err
+}
+
+// W14: the same, overwritten by what a function value returns.
+func overwriteCall(e any, f func() any) {
+	var s ibox
+	s.v = e
+	s.v = f()
+	s.v.(*T).err = nil
+	_ = &s
+}
+
+func callerW14() error {
+	t := &T{err: mk()}
+	log.Println(t.err) // want "error is logged here"
+	overwriteCall(t, func() any { return &T{} })
+	return t.err
 }

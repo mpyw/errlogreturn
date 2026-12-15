@@ -353,27 +353,25 @@ control "the Lean port's flows follow the first edge of a φ-node" proof/ErrLogR
 
 # A writer's summary lists the paths below each input that it may write (summaryWrites).
 # TestWritesAgreesWithLean holds that to the model (Writes.lean, stored_sound): a store rooted
-# at an input, at local memory that holds it, or at a φ-node, a call, a pointer stored in memory,
+# at an input, at a variable that holds it, or at a φ-node, a call, a pointer stored in memory,
 # the bound of summaryMaxPaths, and the entry of a writer being summarized, which writes
 # everything below a pointer and nothing below an interface (iface_miss, #68).
 control "a store through a variable that holds an input writes nothing" internal/summary.go \
-    's/alias\[r\] = append\(alias\[r\], summaryAlias\{path: p, in: i\}\)/_ = i/' \
+    's/alias\[a\] = i\n/_, _ = a, i\n/' \
     go test -tags leanmodel -count=1 -run TestWritesAgreesWithLean ./internal/leanwalk
-# A φ-node writes each input its edges reach, and an interface stored in a local struct is the
-# input there (#68, testdata/src/wprobe). A variable stored one input and then another is the
-# last alone, and a store to a variable that holds an input loses nothing, so a reassigned
-# variable and a cursor that only reads write nothing they do not (testdata/src/aliaswrites).
-control "a variable that holds an input is each input stored to it" internal/summary.go \
-    's/alias\[r\] = slices\.DeleteFunc\(alias\[r\], func\(a summaryAlias\) bool \{ return slices\.Equal\(a\.path, p\) \}\)/alias[r] = slices.Clip(alias[r])/' \
+# A φ-node writes each input its edges reach (#68, testdata/src/wprobe). A variable stored one
+# input and then another is the last alone, and a store to a variable that holds an input loses
+# nothing, so a reassigned variable and a cursor that only reads write nothing they do not
+# (testdata/src/aliaswrites). An interface stored in a local struct writes nothing, as on main
+# (ifaceStore_miss), so a helper that overwrites it before the write lists no write of the input.
+control "a variable that holds an input is the first input stored to it" internal/summary.go \
+    's/\t\t\t\t\t\tlocals = append\(locals, a\)\n\t\t\t\t\t\}\n\t\t\t\t\talias\[a\] = i\n/\t\t\t\t\t\tlocals = append(locals, a)\n\t\t\t\t\t\talias[a] = i\n\t\t\t\t\t}\n/' \
     go test -count=1 -run '^TestAnalyzer$' .
 control "a store to a variable that holds an input loses what it stores" internal/summary.go \
-    's/if slices\.ContainsFunc\(alias\[in\.Addr\], /if false \&\& slices.ContainsFunc(alias[in.Addr], /' \
+    's/if _, a := alias\[in\.Addr\]; !a \{/if _, a := alias[in.Addr]; true || !a {/' \
     go test -count=1 -run '^TestAnalyzer$' .
 control "a write through a φ-node writes nothing" internal/summary.go \
     's/range phi\.Edges \{/range phi.Edges[:0] {/' \
-    go test -count=1 -run '^TestAnalyzer$' .
-control "local memory holds an input only as a whole variable" internal/summary.go \
-    's/if store\.Same\(a\.path, path\[:k\]\) \{/if len(a.path) == 0 \&\& k == 0 {/' \
     go test -count=1 -run '^TestAnalyzer$' .
 control "a pointer stored in memory is not lost" internal/summary.go \
     's/\t\t\thit\(v, nil\)\n/\t\t\t_ = v\n/' \
@@ -403,20 +401,23 @@ control --lean "the Lean model's writes leave out the scan" proof/Main.lean \
     's/\("writes", toJson \(\(List\.range F\.inputs\.length\)\.map fun k => S\.stored g k\)\)/("writes", toJson ((List.range F.inputs.length).map fun k => (F.rootedPart k ++ F.aliasPart k).foldl addPath []))/' \
     go test -tags leanmodel -count=1 -run TestWritesAgreesWithLean ./internal/leanwalk
 # The proofs state the writes rule (writes_sound). A port that drops a lost pointer, reads a
-# variable as each input stored to it, loses a pointer stored to one that holds an input, reads
-# local memory that holds an input without its load, follows no φ-node, or proves the rule with
-# any φ-node, fails them before the test runs.
+# variable as the first input stored to it, loses a pointer stored to one that holds an input,
+# reads a variable that holds an input without its load, follows no φ-node, proves the rule with
+# any φ-node, or with an interface stored in a local struct, fails them before the test runs.
 control "the Lean port drops a pointer stored in memory" proof/ErrLogReturn/Writes.lean \
     's/      else F\.hit j w \[\]/      else []/' \
     bash -c 'cd proof && lake build'
-control "the Lean port reads a variable as each input stored to it" proof/ErrLogReturn/Writes.lean \
-    's/sameB p pa && F\.lastAt y p == some j/sameB p pa \&\& (F.lastAt y p == some j || true)/' \
+control "the Lean port reads a variable as the first input stored to it" proof/ErrLogReturn/Writes.lean \
+    's/\| some j => some j\n/| some j => acc.or (some j)\n/' \
     bash -c 'cd proof && lake build'
 control "the Lean port loses a pointer stored to a variable that holds an input" proof/ErrLogReturn/Writes.lean \
     's/      if F\.aliasAddr a then \[\]/      if F.isAlloc a \&\& F.inputs.contains w then []/' \
     bash -c 'cd proof && lake build'
-control "the Lean port keeps the load of local memory that holds an input" proof/ErrLogReturn/Writes.lean \
-    's/if \(F\.aliasesAt r pa\)\.contains j then \[rest\]/if (F.aliasesAt r pa).contains j then [path]/' \
+control "the Lean port keeps the load of a variable that holds an input" proof/ErrLogReturn/Writes.lean \
+    's/path\.head\? == some derefStep then\n    \[path\.tail\]/path.head? == some derefStep then\n    [path]/' \
+    bash -c 'cd proof && lake build'
+control "the Lean port takes an interface stored in a local struct to be sound" proof/ErrLogReturn/Writes.lean \
+    's/F\.aliasOkB && F\.ifaceOkB/F.aliasOkB/' \
     bash -c 'cd proof && lake build'
 control "the Lean port follows no φ-node" proof/ErrLogReturn/Writes.lean \
     's/    if F\.isPhi r then\n/    if false then\n/' \

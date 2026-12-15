@@ -5,10 +5,10 @@ import ErrLogReturn.Model
 
 `summaryWrites` (`internal/summary.go`) lists, for each input of a function, the paths below it
 that the function may write: by a store, by a call that writes through what it is handed, and
-everything below a pointer it stores in memory (`lose`), unless it stores to the whole of a local
-variable that holds an input. A store rooted at a φ-node writes below where each edge points, and
-one rooted at local memory that an input is stored to, through a load of it, writes below the last
-input stored there (`add`). A caller reads it where a call may have
+everything below a pointer it stores in memory (`lose`), unless it stores to a local variable that
+holds an input. A store rooted at a φ-node writes below where each edge points, and one rooted at a
+local variable that an input is stored to, through a load of it, writes below the last input stored
+there (`add`). A caller reads it where a call may have
 written memory that a later read sees (`store.Index.clobbers`). It is a may field: it must hold every
 path that a run writes. This file gives the memory a meaning and proves that:
 
@@ -29,15 +29,16 @@ Not in the model: a pointer that a call returns, `append`, maps, channels, closu
 that the function stores in memory it did not allocate and loads back, which the model reads by its
 access path. The analyzer misses a write through the first two as well (#68).
 
-Two worlds state rules that #68 replaced, each a write that the old rule left out of the stored
+One world states a rule that #68 replaced, a write that the old rule left out of the stored
 summary, so a caller was reported for an error that the call overwrote: a write through a φ-node of
-two inputs (`phi_miss`), and an interface stored in a local struct and written through after a load
-(`ifaceStore_miss`). Three worlds state where the analyzer is still not sound (#68): a variable that
-holds one input and then another (`alias_miss`), a cursor stored a pointer it loads (`cursor_miss`),
-and a call back into a function being summarized that hands it an interface (`iface_miss`).
-`writes_sound` assumes that local memory that holds an input is stored nothing else (`aliasOkB`),
-and that no edge of a φ-node is rooted at a φ-node or local memory (`phiFlatB`). The rule follows
-such an edge too, and stops at a φ-node it is already following.
+two inputs (`phi_miss`). Four worlds state where the analyzer is still not sound (#68): a variable
+that holds one input and then another (`alias_miss`), a cursor stored a pointer it loads
+(`cursor_miss`), a call back into a function being summarized that hands it an interface
+(`iface_miss`), and an interface stored in a local struct and written through after a load
+(`ifaceStore_miss`). `writes_sound` assumes that a variable that holds an input is stored nothing
+else (`aliasOkB`), that an interface is stored in local memory only as the whole of a variable that
+holds it (`ifaceOkB`), and that no edge of a φ-node is rooted at a φ-node or local memory
+(`phiFlatB`). The rule follows such an edge too, and stops at a φ-node it is already following.
 -/
 
 namespace ErrLogReturn
@@ -122,50 +123,23 @@ def Writer.isAlloc (F : Writer) (x : ValId) : Bool := F.body.contains (.alloc x)
 def Writer.isIface (F : Writer) (x : ValId) : Bool :=
   (F.inputs.zip F.ifaces).any fun pb => pb.1 == x && pb.2
 
-/-- The input that local memory holds at the path `p` below the variable `y`: the last input
-stored at that path, in block order (`alias`). `alias_miss` is where a variable stored one input and
-then another is not the last alone. -/
-def Writer.lastAt (F : Writer) (y : ValId) (p : Path) : Option Nat :=
+/-- The input that the local variable `y` is a copy of (`alias`): the last store of an input to the
+whole of `y`, in block order. `alias_miss` is where a variable stored one input and then another is
+not the last alone. -/
+def Writer.alias (F : Writer) (y : ValId) : Option Nat :=
   F.body.foldl (fun acc i =>
     match i with
     | .store a (some v) =>
-      if F.loc a == some (y, p) then
+      if a == y && F.isAlloc a then
         match F.inputs.findIdx? (· == v) with
         | some j => some j
         | none => acc
       else acc
     | _ => acc) none
 
-/-- `store.Same`: two paths of one length whose steps are the same, or an element and a constant
-index. -/
-def sameB : Path → Path → Bool
-  | [], [] => true
-  | a :: p, b :: q =>
-    (a == b || (a == elemStep && decide (b ≤ -3)) || (b == elemStep && decide (a ≤ -3))) && sameB p q
-  | _, _ => false
-
-/-- A path cut at its first load: the steps before it, and the steps after it. -/
-def splitDeref : Path → Option (Path × Path)
-  | [] => none
-  | s :: p => if s == derefStep then some ([], p) else (splitDeref p).map fun q => (s :: q.1, q.2)
-
-/-- The inputs that local memory holds at the path `pa` below the local variable `y` (`alias`): at
-each path stored to, through no loaded pointer, that may be `pa`, the last input stored there
-(`lastAt`). -/
-def Writer.aliasesAt (F : Writer) (y : ValId) (pa : Path) : List Nat :=
-  (List.range F.inputs.length).filter fun j =>
-    F.isAlloc y &&
-      F.body.any fun i =>
-        match i with
-        | .store a (some _) =>
-          match F.loc a with
-          | some (r, p) => r == y && !p.contains derefStep && sameB p pa && F.lastAt y p == some j
-          | none => false
-        | _ => false
-
-/-- `alias[in.Addr]` at the empty path: the whole of a local variable that holds an input. A store
-there loses nothing. -/
-def Writer.aliasAddr (F : Writer) (a : ValId) : Bool := F.isAlloc a && (F.lastAt a []).isSome
+/-- `alias[in.Addr]`: a store to the whole of a variable that holds an input. A store there loses
+nothing. -/
+def Writer.aliasAddr (F : Writer) (a : ValId) : Bool := F.isAlloc a && (F.alias a).isSome
 
 def Writer.isPhi (F : Writer) (x : ValId) : Bool :=
   match F.defOf x with
@@ -177,15 +151,13 @@ def Writer.phiOps (F : Writer) (x : ValId) : List ValId :=
   | some (.phi _ ops) => ops
   | _ => []
 
-/-- `add` for input `j` at a root that is no φ-node: a path below `r`, when `r` is input `j`, or
-local memory that holds the input where the path first loads a pointer. -/
+/-- `add` for input `j` at a root that is no φ-node: a path below `r`, when `r` is input `j`, or a
+variable that holds it and the path starts by loading it. -/
 def Writer.addBase (F : Writer) (j : Nat) (r : ValId) (path : Path) : List Path :=
   if F.inputs[j]? == some r then [path]
-  else if F.inputs.contains r then []
-  else
-    match splitDeref path with
-    | some (pa, rest) => if (F.aliasesAt r pa).contains j then [rest] else []
-    | none => []
+  else if !F.inputs.contains r && F.alias r == some j && path.head? == some derefStep then
+    [path.tail]
+  else []
 
 /-- `add`, with the φ-nodes being followed in `seen`: at a φ-node, the path below where each edge
 points. -/
@@ -220,8 +192,8 @@ def Writer.rootedPart (F : Writer) (j : Nat) : List Path :=
       | none => []
     | _ => []
 
-/-- The stores rooted elsewhere: at local memory that holds input `j`, or at a φ-node (`idx.Rooted`
-of the variable and of the φ-node). -/
+/-- The stores rooted elsewhere: at a variable that holds input `j`, or at a φ-node (`idx.Rooted` of
+the variable and of the φ-node). -/
 def Writer.aliasPart (F : Writer) (j : Nat) : List Path :=
   F.body.flatMap fun i =>
     match i with
@@ -233,8 +205,8 @@ def Writer.aliasPart (F : Writer) (j : Nat) : List Path :=
 
 /-- The scan: a call writes what its callee writes below each argument, read from `v`
 (`calleeWrites`), and a store of a pointer that is not an interface writes everything below it
-(`lose`), unless it stores to the whole of a local variable that holds an input (`aliasAddr`), as a
-cursor that steps from the input does. -/
+(`lose`), unless it stores to a local variable that holds an input (`aliasAddr`), as a cursor that
+steps from the input does. -/
 def Writer.scanPart (F : Writer) (v : Nat → Nat → List Path) (j : Nat) : List Path :=
   F.body.flatMap fun i =>
     match i with
@@ -407,23 +379,28 @@ def Writer.phiFlatB (F : Writer) : Bool :=
             | none => true
     | _ => true
 
-/-- Local memory that holds an input is stored nothing else: every input stored there is the last
-(`lastAt`), and no other value is stored to the whole of a variable that holds an input. A variable
+/-- A variable that holds an input is stored nothing but the input it holds (`alias`). A variable
 stored two inputs fails it (`alias_miss`), and so does a cursor stored a pointer it loads
 (`cursor_miss`). -/
 def Writer.aliasOkB (F : Writer) : Bool :=
   F.body.all fun i =>
     match i with
-    | .store b (some w) =>
-      (match F.loc b with
-        | some (y, p) =>
-          !(F.isAlloc y && !p.contains derefStep) ||
-            (List.range F.inputs.length).all fun k => F.inputs[k]? != some w || F.lastAt y p == some k
-        | none => true) &&
-        (!F.isAlloc b || F.inputs.contains w || F.lastAt b [] == none)
+    | .store a (some v) => !F.aliasAddr a || (F.alias a).any fun j => F.inputs[j]? == some v
     | _ => true
 
-def Writer.soundB (F : Writer) : Bool := F.phiFlatB && F.aliasOkB
+/-- An interface is stored in local memory only as the whole of a variable that holds it. An
+interface stored in a local struct fails it (`ifaceStore_miss`). -/
+def Writer.ifaceOkB (F : Writer) : Bool :=
+  F.body.all fun i =>
+    match i with
+    | .store a (some v) =>
+      !F.isIface v || F.aliasAddr a ||
+        match F.loc a with
+        | some (r, _) => !F.isAlloc r
+        | none => true
+    | _ => true
+
+def Writer.soundB (F : Writer) : Bool := F.phiFlatB && F.aliasOkB && F.ifaceOkB
 
 /-! ## Runs -/
 
@@ -579,10 +556,10 @@ structure Writer.Ok (F : Writer) : Prop where
   phiDef : ∀ x ops, MInstr.phi x ops ∈ F.body → F.defOf x = some (.phi x ops) ∧ F.isAlloc x = false
   phiOp : ∀ x ops, MInstr.phi x ops ∈ F.body → ∀ o ∈ ops,
     F.localAddr o = false ∧ ∀ r b, F.loc o = some (r, b) → F.isPhi r = false
-  aliasLast : ∀ b w y p k, MInstr.store b (some w) ∈ F.body → F.loc b = some (y, p) →
-    F.isAlloc y = true → derefStep ∉ p → F.inputs[k]? = some w → F.lastAt y p = some k
-  aliasWhole : ∀ b w, MInstr.store b (some w) ∈ F.body → F.isAlloc b = true → w ∉ F.inputs →
-    F.lastAt b [] = none
+  aliasOk : ∀ a v, MInstr.store a (some v) ∈ F.body → F.aliasAddr a = true →
+    ∃ j, F.alias a = some j ∧ F.inputs[j]? = some v
+  ifaceOk : ∀ a v, MInstr.store a (some v) ∈ F.body → F.isIface v = true → F.aliasAddr a = false →
+    ∀ r p, F.loc a = some (r, p) → F.isAlloc r = false
 
 theorem Matches.nil_right : ∀ {p : Path}, Matches p [] → p = []
   | [], _ => rfl
@@ -602,11 +579,10 @@ theorem Writer.ok (hw : F.wfB = true) (hs : F.soundB = true) : F.Ok := by
   unfold Writer.wfB at hw
   unfold Writer.soundB at hs
   simp only [Bool.and_eq_true] at hs
-  obtain ⟨hs, hal⟩ := hs
+  obtain ⟨⟨hs, hal⟩, hif⟩ := hs
   unfold Writer.phiFlatB at hs
   unfold Writer.aliasOkB at hal
-  have alias : ∀ b w, MInstr.store b (some w) ∈ F.body → _ := fun b w hx =>
-    List.all_eq_true.mp hal _ hx
+  unfold Writer.ifaceOkB at hif
   simp only [Bool.and_eq_true] at hw
   obtain ⟨⟨⟨⟨-, hnd⟩, hfr⟩, hloc⟩, hesc⟩ := hw
   unfold Writer.locEqB at hloc
@@ -627,8 +603,8 @@ theorem Writer.ok (hw : F.wfB = true) (hs : F.soundB = true) : F.Ok := by
     escStore := fun a v hx => by simpa using List.all_eq_true.mp hesc _ hx
     phiDef := ?_
     phiOp := ?_
-    aliasLast := ?_
-    aliasWhole := ?_ }
+    aliasOk := ?_
+    ifaceOk := ?_ }
   · intro i hi x hx
     have := List.all_eq_true.mp hfr i hi
     rw [hx] at this
@@ -646,20 +622,14 @@ theorem Writer.ok (hw : F.wfB = true) (hs : F.soundB = true) : F.Ok := by
     have h2 := this.2
     rw [hl] at h2
     simpa using h2
-  · intro b w y p k hx hl hy hd hk
-    have := (alias b w hx)
-    simp only [hl, Bool.and_eq_true] at this
-    have h1 := this.1
-    simp only [hy, Bool.true_and, Bool.or_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at h1
-    rcases h1 with h1 | h1
-    · simp [hd] at h1
-    · have hk' := List.all_eq_true.mp h1 k
-        (List.mem_range.mpr (List.getElem?_eq_some_iff.mp hk).1)
-      simpa [hk] using hk'
-  · intro b w hx hb hw'
-    have := alias b w hx
-    simp only [Bool.and_eq_true] at this
-    simpa [hb, hw'] using this.2
+  · intro a v hx ha
+    have := List.all_eq_true.mp hal _ hx
+    simp only [ha, Bool.not_true, Bool.false_or, Option.any_eq_true, beq_iff_eq] at this
+    exact this
+  · intro a v hx hv ha r p hl
+    have := List.all_eq_true.mp hif _ hx
+    simp only [hv, ha, hl, Bool.not_true, Bool.or_false, Bool.false_or, Bool.not_eq_true'] at this
+    exact this
 
 theorem Writer.Ptr.input_lt {x : ValId} {r : Root} {c : Path} (h : F.Ptr x r c) :
     ∀ j, r = .input j → j < F.inputs.length := by
@@ -785,45 +755,15 @@ theorem Writer.addBase_input {j : Nat} {p : ValId} (path : Path) (hp : F.inputs[
     F.addBase j p path = [path] := by
   simp [Writer.addBase, hp]
 
-theorem splitDeref_append : ∀ {pa : Path} (b : Path), derefStep ∉ pa →
-    splitDeref (pa ++ derefStep :: b) = some (pa, b)
-  | [], b, _ => by simp [splitDeref]
-  | s :: pa, b, h => by
-    simp only [List.mem_cons, not_or] at h
-    have hs : (s == derefStep) = false := by simpa using Ne.symm h.1
-    simp [splitDeref, hs, splitDeref_append b h.2]
-
-theorem Writer.addBase_alias {j : Nat} {y : ValId} {pa : Path} (b : Path) (hy : y ∉ F.inputs)
-    (hd : derefStep ∉ pa) (ha : j ∈ F.aliasesAt y pa) : F.addBase j y (pa ++ derefStep :: b) = [b] := by
+theorem Writer.addBase_alias {j : Nat} {y : ValId} (b : Path) (hy : y ∉ F.inputs)
+    (ha : F.alias y = some j) : F.addBase j y (derefStep :: b) = [b] := by
   have hj : (F.inputs[j]? == some y) = false := by
     cases h : F.inputs[j]? with
     | none => rfl
     | some z =>
       have : z ≠ y := fun e => hy (e ▸ List.mem_of_getElem? h)
       simp [this]
-  have hc : F.inputs.contains y = false := by simpa using hy
-  simp [Writer.addBase, hj, hy, splitDeref_append b hd, ha]
-
-/-- Two paths that name each step of one path are the same (`store.Same`). -/
-theorem sameB_of_matches : ∀ {c p q : Path}, Matches p c → Matches q c → sameB p q = true := by
-  intro c
-  induction c with
-  | nil => intro p q hp hq; cases p <;> cases q <;> simp_all [Matches, sameB]
-  | cons s c ih =>
-    intro p q hp hq
-    cases p with
-    | nil => exact absurd hp (by simp [Matches])
-    | cons a p =>
-      cases q with
-      | nil => exact absurd hq (by simp [Matches])
-      | cons b q =>
-        obtain ⟨ha, hp⟩ := hp
-        obtain ⟨hb, hq⟩ := hq
-        simp only [sameB, ih hp hq, Bool.and_true]
-        unfold StepOk elemStep at ha hb
-        unfold elemStep
-        simp only [Bool.or_eq_true, beq_iff_eq, Bool.and_eq_true, decide_eq_true_eq]
-        omega
+  simp [Writer.addBase, hj, hy, ha]
 
 theorem Covers.nil : Covers [] [] := ⟨[], [], rfl, trivial⟩
 
@@ -874,40 +814,40 @@ theorem Writer.Ok.ptr_named (hok : F.Ok) (v : Nat → Nat → List Path) {x : Va
     · exact Or.inr ⟨p, hp, hc.append _⟩
   | @loadVar x a b w y' c r c' hm ha hst hb hw _ _ ihw =>
     intro j hj
-    obtain ⟨bb, hlb, hmbb, hal, hdb⟩ := hok.ptr_var hb y' rfl
-    obtain ⟨ba, hla, hmba, -, hda⟩ := hok.ptr_var ha y' rfl
-    have hym : MInstr.alloc y' ∈ F.body := F.alloc_of_isAlloc hal
-    have hyi : y' ∉ F.inputs := hok.fresh _ hym y' rfl
-    by_cases hin : w ∈ F.inputs
-    · obtain ⟨i, hwi⟩ := List.mem_iff_getElem?.mp hin
+    by_cases haa : F.aliasAddr b = true
+    · obtain ⟨i, hai, hwi⟩ := hok.aliasOk b w hst haa
+      have hba : F.isAlloc b = true := by
+        unfold Writer.aliasAddr at haa
+        simp only [Bool.and_eq_true] at haa
+        exact haa.1
+      have hbm : MInstr.alloc b ∈ F.body := F.alloc_of_isAlloc hba
+      obtain ⟨bb, hlb, hmbb, -, -⟩ := hok.ptr_var hb y' rfl
+      rw [hok.locAlloc b hbm] at hlb
+      simp only [Option.some.injEq, Prod.mk.injEq] at hlb
+      obtain ⟨rfl, rfl⟩ := hlb
+      have hc : c = [] := Matches.nil_left hmbb
+      subst hc
+      obtain ⟨ba, hla, hmba, -, -⟩ := hok.ptr_var ha b rfl
+      have hba' : ba = [] := Matches.nil_right hmba
+      subst hba'
+      have hlx := F.locStep_spec (hok.load x a hm) hla
       obtain ⟨hri, hc'⟩ := hok.ptr_input hwi hw
       rw [hj] at hri
       cases hri
       subst hc'
-      have hlx := F.locStep_spec (hok.load x a hm) hla
-      have hlast := hok.aliasLast b w y' bb j hst hlb hal hdb hwi
-      have hmem : j ∈ F.aliasesAt y' ba := by
-        unfold Writer.aliasesAt
-        simp only [List.mem_filter, List.mem_range, hal, Bool.true_and]
-        refine ⟨(List.getElem?_eq_some_iff.mp hwi).1, List.any_eq_true.mpr ⟨.store b (some w), hst, ?_⟩⟩
-        simp [hlb, hdb, sameB_of_matches hmbb hmba, hlast]
-      refine Or.inl ⟨y', ba ++ [derefStep], hlx, fun rel crel hc => ⟨rel, ?_, by simpa using hc⟩⟩
-      rw [F.add_base (hok.isPhi_alloc hal), List.append_assoc, List.singleton_append,
-        F.addBase_alias rel hyi hda hmem]
+      refine Or.inl ⟨b, [derefStep], by simpa using hlx, fun rel crel hc => ⟨rel, ?_, by simpa using hc⟩⟩
+      rw [F.add_base (hok.isPhi_alloc hba), List.singleton_append,
+        F.addBase_alias rel (hok.fresh _ hbm b rfl) hai]
       simp
-    · have hif : F.isIface w = false := by
+    · have hadd : F.aliasAddr b = false := by simpa using haa
+      have hif : F.isIface w = false := by
         cases hi : F.isIface w with
         | false => rfl
         | true =>
-          unfold Writer.isIface at hi
-          obtain ⟨pb, hpb, he⟩ := List.any_eq_true.mp hi
-          simp only [Bool.and_eq_true, beq_iff_eq] at he
-          exact absurd (he.1 ▸ (List.of_mem_zip hpb).1) hin
-      have hadd : F.aliasAddr b = false := by
-        unfold Writer.aliasAddr
-        cases hb' : F.isAlloc b with
-        | false => rfl
-        | true => simp [hok.aliasWhole b w hst hb' hin]
+          obtain ⟨bb, hlb, -, hal, -⟩ := hok.ptr_var hb y' rfl
+          have := hok.ifaceOk b w hst hi hadd y' bb hlb
+          rw [hal] at this
+          exact absurd this (by decide)
       have hmem : ∀ q, q ∈ F.hit j w [] → q ∈ F.contribs v j := by
         intro q hq
         unfold Writer.contribs Writer.rootedPart Writer.aliasPart Writer.scanPart
@@ -1012,7 +952,7 @@ theorem WSys.stored_sound (S : WSys)
   obtain ⟨p, hp, hpre⟩ := List.any_eq_true.mp this
   exact ⟨p, hp, List.isPrefixOf_iff_prefix.mp hpre⟩
 
-/-! ## The writes that the old rules missed, and the ones the analyzer still misses (#68)
+/-! ## The writes that the old rule missed, and the ones the analyzer still misses (#68)
 
 Each world is the SSA of a Go function, the one the issue runs through `analysistest`, cut to the
 instructions that `summaryWrites` reads. Its type is
@@ -1028,7 +968,7 @@ def phiW : Writer where
 def phiWWorld : WSys := [phiW]
 
 /-- **A write through a φ-node of two inputs writes each (#68).** `store.Locate` stops at the
-φ-node, which is no input and no local memory, so the old rule, which read the root as it stands
+φ-node, which is no input and no variable that holds one, so the old rule, which read the root as it stands
 (`addBase`), dropped the store. The run that does not take the branch writes `p.err`, and the one
 that does writes `q.err`. The rule follows each edge of the φ-node (`addV`), and the stored summary
 has both writes. -/
@@ -1055,17 +995,16 @@ def aliasW : Writer where
 def aliasWWorld : WSys := [aliasW]
 
 /-- **A variable that holds one input and then another is the last alone (#68).** The rule reads a
-variable an input is stored to as the last input stored at that path (`lastAt`), so `x` is `q`
-alone, and the write through it is `q.err` alone. The run that does not take the branch loads `p`
-from `x` and writes `p.err`, which the stored summary leaves out. `aliasOkB` fails, so
-`stored_sound` does not apply. The rule that read `x` as each input stored to it listed `p.err`
-here, and in `x := p; x = q; x.err = nil` too, which never writes `p.err`: the model has no order of
+variable an input is stored to as the last input stored to it (`alias`), so `x` is `q` alone, and
+the write through it is `q.err` alone. The run that does not take the branch loads `p` from `x` and
+writes `p.err`, which the stored summary leaves out. `aliasOkB` fails, so `stored_sound` does not
+apply. A rule that read `x` as each input stored to it would list `p.err` in
+`x := p; x = q; x.err = nil` too, which never writes `p.err`: the model has no order of
 instructions, so it does not tell the two apart, and the analyzer keeps the last input. -/
 theorem alias_miss :
     aliasW.wfB = true ∧ aliasW.aliasOkB = false ∧ aliasWWorld.RealWriteD 0 0 0 [0] ∧
-    aliasW.lastAt 3 [] = some 1 ∧ aliasW.aliasesAt 3 [] = [1] ∧
-    aliasWWorld.stored 0 0 = [] ∧ aliasWWorld.stored 0 1 = [[0]] := by
-  refine ⟨by decide, by decide, ?_, by decide, by decide, by decide, by decide⟩
+    aliasW.alias 3 = some 1 ∧ aliasWWorld.stored 0 0 = [] ∧ aliasWWorld.stored 0 1 = [[0]] := by
+  refine ⟨by decide, by decide, ?_, by decide, by decide, by decide⟩
   exact ⟨aliasW, rfl, 5, none, by simp [aliasW],
     .field (a := 4) (f := 0) (by simp [aliasW])
       (.loadVar (a := 3) (b := 3) (v := 1) (by simp [aliasW]) (.alloc (by simp [aliasW]))
@@ -1156,17 +1095,18 @@ def ifStoreW : Writer where
 
 def ifStoreWWorld : WSys := [ifStoreW]
 
-/-- **An interface stored in local memory is the input there (#68).** `lose` leaves out an
-interface, and the write through it after a load is rooted at the variable `s` with the path
-`[0, derefStep, 0]`. The old rule read a variable only as a whole that an input is stored to, so a
-path that does not start with the load named nothing (`aliasesAt 2 []` is empty), and the write was
-dropped. The run writes `e.err`. The rule reads the memory at the path before the first load
-(`aliasesAt 2 [0]`), and the stored summary writes `e.err` and no more. -/
+/-- **An interface stored in a local struct is not lost, and is no copy of the input (#68).**
+`lose` leaves out an interface, and the write through it after a load is rooted at the variable `s`
+with the path `[0, derefStep, 0]`. The rule reads a variable only as a whole that an input is stored
+to, so the path, which does not start with the load, names nothing, and `summaryWrites` drops the
+store. The run writes `e.err`. `ifaceOkB` fails, so `stored_sound` does not apply. Reading local
+memory at the path before its first load as the last input stored there listed `e.err` here, and in
+`s.v = e; s.v = &T{}; s.v.(*T).err = nil` and `s.v = e; s.v = f()` too, which never write `e.err`:
+the model has no order of instructions and no call results, so it does not tell them apart. -/
 theorem ifaceStore_miss :
-    ifStoreW.wfB = true ∧ ifStoreW.soundB = true ∧ ifStoreWWorld.RealWriteD 0 0 0 [0] ∧
-    ifStoreW.aliasesAt 2 [] = [] ∧ ifStoreW.aliasesAt 2 [0] = [0] ∧
-    ifStoreWWorld.stored 0 0 = [[0]] ∧ ifStoreWWorld.writesFixB = true := by
-  refine ⟨by decide, by decide, ?_, by decide, by decide, by decide, by decide⟩
+    ifStoreW.wfB = true ∧ ifStoreW.ifaceOkB = false ∧ ifStoreWWorld.RealWriteD 0 0 0 [0] ∧
+    ifStoreWWorld.stored 0 0 = [] := by
+  refine ⟨by decide, by decide, ?_, by decide⟩
   exact ⟨ifStoreW, rfl, 7, none, by simp [ifStoreW],
     .field (a := 6) (f := 0) (by simp [ifStoreW]) (.cast (a := 5) (by simp [ifStoreW])
       (.loadVar (a := 4) (b := 3) (v := 1) (by simp [ifStoreW])

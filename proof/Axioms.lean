@@ -174,7 +174,6 @@ import ErrLogReturn
 #print axioms ErrLogReturn.returns_spec
 #print axioms ErrLogReturn.Run.inv
 #print axioms ErrLogReturn.Run.trail
-#print axioms ErrLogReturn.sameB_of_matches
 #print axioms ErrLogReturn.selfWorld_unlogged
 #print axioms ErrLogReturn.selfWorld_wf
 #print axioms ErrLogReturn.sideWorld_unlogged
@@ -184,7 +183,6 @@ import ErrLogReturn
 #print axioms ErrLogReturn.someWorld_wf
 #print axioms ErrLogReturn.sound
 #print axioms ErrLogReturn.sound_within
-#print axioms ErrLogReturn.splitDeref_append
 #print axioms ErrLogReturn.succ12
 #print axioms ErrLogReturn.succ16
 #print axioms ErrLogReturn.succ23

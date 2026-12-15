@@ -437,7 +437,7 @@ return c.err
 
 </td>
 <td>✅</td>
-<td><code>reset</code> may write <code>c.err</code>. A write through a merge of pointers, or through an interface kept in a local struct, counts for each pointer it may hold</td>
+<td><code>reset</code> may write <code>c.err</code>. A write through a merge of pointers counts for each pointer it may hold</td>
 </tr>
 <tr>
 <td>
