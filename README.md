@@ -417,6 +417,28 @@ return err
 <td>
 
 ```go
+func reset(a, b *conn) {
+	x := a
+	if b != nil {
+		x = b
+	}
+	x.err = nil
+}
+
+c.err = load()
+slog.Error("failed", "err", c.err)
+reset(c, nil)
+return c.err
+```
+
+</td>
+<td>✅</td>
+<td><code>reset</code> may write <code>c.err</code>. A write through a merge of pointers counts for each pointer it may hold</td>
+</tr>
+<tr>
+<td>
+
+```go
 func Do() (err error) {
 	defer func() {
 		if err != nil {

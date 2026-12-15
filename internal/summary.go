@@ -263,38 +263,67 @@ func (c *checker) summaryWrites(fn *ssa.Function, ins []ssa.Value) [][][]int {
 		return out
 	}
 	// A local variable an input is copied into, as a closure's capture is,
-	// is the input under another name. A write through it writes the
-	// input, and a store to the whole variable only replaces the copy.
+	// is the input under another name: the last input stored to it, in
+	// block order. A write through it writes the input, and a store to the
+	// whole variable only replaces the copy. A variable stored one input and
+	// then another is the last alone, which misses a write through the first
+	// (alias_miss). An interface stored in a local struct is no copy, and a
+	// write through it after a load is missed (ifaceStore_miss).
 	alias := make(map[ssa.Value]int)
+	var locals []ssa.Value
 	for _, b := range fn.Blocks {
 		for _, in := range b.Instrs {
-			if st, ok := in.(*ssa.Store); ok {
-				if a, ok := st.Addr.(*ssa.Alloc); ok {
-					if i, ok := pos[st.Val]; ok {
-						alias[a] = i
-					}
+			switch in := in.(type) {
+			case *ssa.Store:
+				a, ok := in.Addr.(*ssa.Alloc)
+				if !ok {
+					continue
 				}
+				if i, ok := pos[in.Val]; ok {
+					if _, seen := alias[a]; !seen {
+						locals = append(locals, a)
+					}
+					alias[a] = i
+				}
+			case *ssa.Phi:
+				locals = append(locals, in)
 			}
 		}
 	}
-	add := func(root ssa.Value, path []int) {
+	// add adds the path below root to the input root names: the input
+	// itself, each input a φ-node's edges reach, or the input a variable is
+	// a copy of, where the path loads it. seen holds the φ-nodes being
+	// followed, so a cycle of them ends.
+	var add func(root ssa.Value, path []int, seen []ssa.Value)
+	add = func(root ssa.Value, path []int, seen []ssa.Value) {
 		if i, ok := pos[root]; ok {
 			out[i] = summaryAddPath(out[i], path)
-		} else if i, ok := alias[root]; ok && len(path) > 0 && path[0] == store.Deref {
+			return
+		}
+		if phi, ok := root.(*ssa.Phi); ok {
+			if slices.Contains(seen, root) {
+				return
+			}
+			seen = append(seen[:len(seen):len(seen)], root)
+			for _, e := range phi.Edges {
+				r, base := store.Locate(typeutil.Unbox(e))
+				add(r, store.Join(base, path), seen)
+			}
+			return
+		}
+		if i, ok := alias[root]; ok && len(path) > 0 && path[0] == store.Deref {
 			out[i] = summaryAddPath(out[i], path[1:])
 		}
 	}
 	idx := c.walkerIndex(fn)
-	for _, m := range []map[ssa.Value]int{pos, alias} {
-		for root := range m {
-			for _, w := range idx.Rooted(root) {
-				add(root, w.Path)
-			}
+	for _, root := range slices.Concat(ins, locals) {
+		for _, w := range idx.Rooted(root) {
+			add(root, w.Path, nil)
 		}
 	}
 	hit := func(v ssa.Value, rel []int) {
 		if r, base := store.LocateArg(v); r != nil {
-			add(r, store.Join(base, rel))
+			add(r, store.Join(base, rel), nil)
 		}
 	}
 	// An interface is not a pointer the function can lose by storing it:
@@ -313,6 +342,9 @@ func (c *checker) summaryWrites(fn *ssa.Function, ins []ssa.Value) [][][]int {
 					hit(w.Val, w.Path)
 				}
 			case *ssa.Store:
+				// A store to a local variable that holds an input, as a
+				// cursor that steps from it does, is read through alias,
+				// and loses nothing.
 				if _, a := alias[in.Addr]; !a {
 					lose(in.Val)
 				}
