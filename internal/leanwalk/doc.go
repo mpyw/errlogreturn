@@ -29,4 +29,16 @@
 // (swap_unsound in proof/ErrLogReturn/Fresh.lean), and one whose walk the
 // analyzer would give up for its step budget, which the model does not
 // (reportsWithin_eq).
+//
+// The walk test and the summary test each end with a subtest, MatchesRuns, which is the
+// oracle (oracle_test.go). The model's theorems hold for its semantics of a program, where a
+// run is a path along the edges and a condition may go either way. The oracle holds the model
+// and the analyzer to what the Go program does. It builds the generated packages into a
+// module of their own, with a logger and a return that record the error they get
+// (testdata/oracle/rt), and runs every function on every choice of c() and of the start of each
+// counted loop, up to a budget of c() calls. Each report must have a run that logs the error at
+// its log call and returns it at its return. Where the summary says a helper logs an input,
+// every run logs it, and where a run returns an input, flows says it may reach the result. The
+// oracle runs generated code only, but run it where a program may run: locally, in a sandbox
+// with no network.
 package leanwalk

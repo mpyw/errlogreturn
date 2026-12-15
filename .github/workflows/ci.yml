@@ -82,12 +82,15 @@ jobs:
   # The proofs and what ties them to the analyzer. lean-toolchain pins the Lean
   # version, which elan installs on first use. verify.sh builds the proofs,
   # checks their axioms, and builds elrmodel. The leanmodel tests then run the
-  # analyzer and the Lean model on the same generated programs. Each control
-  # edits a file in place, so the controls run in jobs of their own, which
-  # have a checkout each.
+  # analyzer and the Lean model on the same generated programs, and build and
+  # run the programs, which is the oracle. Each control edits a file in place,
+  # so the controls run in jobs of their own, which have a checkout each.
   proof:
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
+    # A generated program that never ends is failed by the oracle after 3
+    # minutes. This bounds the job if anything else hangs.
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:

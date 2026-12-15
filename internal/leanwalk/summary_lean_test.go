@@ -113,7 +113,8 @@ type summaryCluster struct {
 // `Sys.analyzeAll` and `Sys.flowsAll` say of each parameter. The two must agree on every helper.
 //
 // ELR_LEAN_SEED picks the programs, and ELR_LEAN_SUMMARIES says how many helpers there are. A
-// run of fewer helpers than the default has its floors scaled down with it.
+// run of fewer helpers than the default has its floors scaled down with it. The subtest
+// MatchesRuns then runs the helpers, and holds the summary to the runs (oracleSummary).
 func TestSummaryAgreesWithLean(t *testing.T) {
 	seed := leanEnvInt(t, "ELR_LEAN_SEED", 1)
 	total := leanEnvInt(t, "ELR_LEAN_SUMMARIES", summaryDefaultPrograms)
@@ -148,6 +149,7 @@ func TestSummaryAgreesWithLean(t *testing.T) {
 	}
 	floors.checkSummary(t, helpers, summaryDefaultPrograms)
 	t.Logf("%d helpers in %d clusters, %d disagreements, %v", helpers, len(clusters), failed, time.Since(start).Round(time.Millisecond))
+	t.Run("MatchesRuns", func(t *testing.T) { oracleSummary(t, sources, clusters) })
 }
 
 // summaryRun runs the analyzer on each package, extracts every helper from the SSA, and asks the

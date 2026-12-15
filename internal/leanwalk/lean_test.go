@@ -140,6 +140,8 @@ const (
 //
 // ELR_LEAN_SEED picks the programs, and ELR_LEAN_PROGRAMS says how many. A
 // run of fewer programs than the default has its floors scaled down with it.
+// The subtest MatchesRuns then runs the programs, and holds the reports of both
+// to the runs (oracleWalk).
 func TestAnalyzerAgreesWithLean(t *testing.T) {
 	seed := leanEnvInt(t, "ELR_LEAN_SEED", 1)
 	total := leanEnvInt(t, "ELR_LEAN_PROGRAMS", leanDefaultPrograms)
@@ -172,6 +174,7 @@ func TestAnalyzerAgreesWithLean(t *testing.T) {
 	}
 	floors.check(t, len(programs), leanDefaultPrograms)
 	t.Logf("%d programs, %d disagreements, %v", len(programs), failed, time.Since(start).Round(time.Millisecond))
+	t.Run("MatchesRuns", func(t *testing.T) { oracleWalk(t, sources, programs) })
 }
 
 // leanAnalyze writes each source text as a package of its own, runs the analyzer on all of
