@@ -348,6 +348,35 @@ control "the Lean port takes a φ-node of pointers to be sound" proof/ErrLogRetu
     's/def Writer\.soundB \(F : Writer\) : Bool := F\.noPhiB && /def Writer.soundB (F : Writer) : Bool := /' \
     bash -c 'cd proof && lake build'
 
+# The oracle runs the generated programs (internal/leanwalk/oracle_test.go, on the runtime in
+# internal/leanwalk/testdata/oracle/rt), and holds the model and the analyzer to what the runs do.
+# A claim of the model that the analyzer does not make, Prog.genuine, is held by the oracle
+# alone. A bug in how the oracle runs a program, or reads a run, must fail it, not pass it by
+# backing nothing. The walk's controls run 1000 programs, which keeps each to a few minutes.
+oracle_walk=(env ELR_LEAN_PROGRAMS=1000 go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk)
+oracle_summary=(go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk)
+control --lean "the Lean model calls every log call genuine" proof/Main.lean \
+    's/\("genuine", toJson \(P\.genuine\.map siteJson\)\)/("genuine", toJson (P.sites.map fun (b, i, _) => siteJson (b, i)))/' \
+    "${oracle_walk[@]}"
+control "the oracle records each log call at the line below it" internal/leanwalk/testdata/oracle/rt/rt.go \
+    's/cur\.logs = append\(cur\.logs, event\{line, id\(err\)\}\)/cur.logs = append(cur.logs, event{line + 1, id(err)})/' \
+    "${oracle_walk[@]}"
+control "the oracle takes every condition one way" internal/leanwalk/testdata/oracle/rt/rt.go \
+    's/func C\(\) bool \{ return cur\.choose\(2, true\) == 1 \}/func C() bool { return cur.choose(1, true) == 1 }/' \
+    "${oracle_walk[@]}"
+control "the oracle starts every counted loop at the same value" internal/leanwalk/testdata/oracle/rt/rt.go \
+    's/return IntMin \+ cur\.choose\(IntMax-IntMin\+1, false\)/return IntMin + cur.choose(1, false)/' \
+    "${oracle_walk[@]}"
+control "the oracle runs every function at the first budget only" internal/leanwalk/oracle_test.go \
+    's/for _, budget := range oracleBudgets\[1:\] \{/for _, budget := range oracleBudgets[1:1] {/' \
+    "${oracle_walk[@]}"
+control "the oracle hands every input the same error" internal/leanwalk/testdata/oracle/rt/rt.go \
+    's/inputs\[k\] = Err\{-1 - k\}/inputs[k] = Err{-1}/' \
+    "${oracle_summary[@]}"
+control "the oracle reads the first return of a run as the run's" internal/leanwalk/testdata/oracle/rt/rt.go \
+    's/func Ret\(line int, err error\) \{ cur\.ret = &event\{line, id\(err\)\} \}/func Ret(line int, err error) {\n\tif cur.ret == nil {\n\t\tcur.ret = \&event{line, id(err)}\n\t}\n}/' \
+    "${oracle_summary[@]}"
+
 echo
 if [ "$ran" -eq 0 ]; then
     echo "no control ran in shard $shard" >&2
