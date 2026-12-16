@@ -95,8 +95,8 @@ jobs:
   # version, which elan installs on first use. verify.sh builds the proofs,
   # checks their axioms, and builds elrmodel. The leanmodel tests then run the
   # analyzer and the Lean model on the same generated programs, and build and
-  # run the programs, which is the oracle. Each control edits a file in place,
-  # so the controls run in jobs of their own, which have a checkout each.
+  # run the programs, which is the oracle. A control on a Lean file edits it in
+  # place, so the controls run in jobs of their own, which have a checkout each.
   proof:
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
@@ -109,9 +109,10 @@ jobs:
         include:
           - name: Proof
             run: ./proof/verify.sh && go test -tags leanmodel -count=1 -timeout 20m ./...
-          # Each seeded bug must make a check fail. A control costs up to 6
-          # minutes (the walk test alone takes 4), and the shards are the
-          # places of controls.sh modulo 12, so each job stays under 20.
+          # Each seeded bug must make a check fail. A control costs up to 10
+          # minutes, the go test timeout (the walk test alone takes 4), and the
+          # shards are the places of controls.sh modulo 12. Within a job, the
+          # controls on Go files run at once, one per CPU, through -overlay.
           - name: Controls 1/12
             run: ELR_CONTROLS_SHARD=1/12 ./scripts/controls.sh
           - name: Controls 2/12
