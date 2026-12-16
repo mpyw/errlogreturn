@@ -135,7 +135,7 @@ const leanSkipBudget leanSkip = "a walk past the analyzer's step budget"
 //
 // ELR_LEAN_SEED picks the programs, and ELR_LEAN_PROGRAMS says how many. A
 // run of fewer programs than the default has its floors scaled down with it.
-// The subtest MatchesRuns then runs the programs, and holds the reports of both
+// When they agree, the subtest MatchesRuns runs the programs, and holds the reports of both
 // to the runs (leanOracle).
 func TestAnalyzerAgreesWithLean(t *testing.T) {
 	seed := leanEnvInt(t, "ELR_LEAN_SEED", 1)
@@ -169,6 +169,9 @@ func TestAnalyzerAgreesWithLean(t *testing.T) {
 	}
 	floors.check(t, len(programs), leanDefaultPrograms)
 	t.Logf("%d programs, %d disagreements, %v", len(programs), failed, time.Since(start).Round(time.Millisecond))
+	if t.Failed() {
+		return
+	}
 	t.Run("MatchesRuns", func(t *testing.T) { leanOracle(t, sources, programs) })
 }
 
