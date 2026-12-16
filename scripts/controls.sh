@@ -10,12 +10,11 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 
 export ELR_LEAN_MODEL="$PWD/proof/.lake/build/bin/elrmodel"
-failed=0
 
 # ELR_CONTROLS_SHARD=k/n runs only the controls whose place in this file
 # is k modulo n, counting from 1, so n runs, one per k, run each control
-# once. Each control edits a file in place, so shards run in parallel
-# only in checkouts of their own, as CI's jobs are. Unset, all run.
+# once. A control on a file other than Go edits it in place, so shards run
+# in parallel only in checkouts of their own, as CI's jobs are. Unset, all run.
 shard=${ELR_CONTROLS_SHARD:-1/1}
 if ! [[ $shard =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] || [ "${BASH_REMATCH[1]}" -gt "${BASH_REMATCH[2]}" ]; then
     echo "ELR_CONTROLS_SHARD is $shard, not k/n with 1 <= k <= n, such as 2/4" >&2
@@ -26,13 +25,37 @@ place=0 ran=0
 # ELR_CONTROLS_FILTER, a bash regex, runs only the controls of the shard whose
 # name, file, bug or command it matches, such as Sys\.lean|gen_test\.go.
 filter=${ELR_CONTROLS_FILTER:-}
+# ELR_CONTROLS_JOBS is how many controls on Go files run at once. The
+# default is the number of CPUs.
+jobs_max=${ELR_CONTROLS_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)}
+if ! [[ $jobs_max =~ ^[1-9][0-9]*$ ]]; then
+    echo "ELR_CONTROLS_JOBS is $jobs_max, not a positive number" >&2
+    exit 2
+fi
+
+# Each control writes its outcome to a file named by its place, and the outcomes
+# are printed in the order of this file once all have run.
+work=$(mktemp -d)
 
 # control [--lean] <name> <file> <perl substitution> <command that must fail>
+#
+# A bug in a Go file is never written to the checkout. The edited copy reaches
+# the go command through -overlay, set in GOFLAGS so that the go commands the
+# tests start build it too, and so that a file the tests embed
+# (testdata/oracle/rt/rt.go) is read from the copy. So controls on Go files run
+# in parallel. The tests write only below t.TempDir(), and the oracle's own go
+# build clears GOFLAGS but builds only files it writes from the embedded copy.
+#
+# A bug in any other file is written in place, so it runs alone: the running
+# controls finish first, and later ones wait for it.
 #
 # With --lean, the bug is in the Lean model. elrmodel is built with it,
 # and the bug must still build, so that the command catches it, not lake
 # build. Then elrmodel is built again from the restored file, so that
 # later controls run the real model.
+#
+# A bug in a Go file must still compile, tests included, so that the command
+# catches it, not the compiler.
 control() {
     place=$((place + 1))
     if [ $(((place - 1) % shard_n + 1)) -ne "$shard_k" ]; then
@@ -47,38 +70,92 @@ control() {
         lean=true
         shift
     fi
-    local name="$1" file="$2" subst="$3"
-    shift 3
+    if ! $lean && [[ $2 == *.go ]]; then
+        while [ "$(jobs -rp | wc -l)" -ge "$jobs_max" ]; do
+            sleep 0.2
+        done
+        overlay_control "$@" >"$work/$place" 2>&1 &
+    else
+        wait
+        in_place_control "$lean" "$@" >"$work/$place" 2>&1
+    fi
+}
+
+# seed <name> <file> <perl substitution> <copy> writes the file with the bug to
+# copy. It prints why the control proves nothing when the bug does not apply.
+seed() {
+    local name="$1" file="$2" subst="$3" copy="$4" unmatched
     if [ ! -f "$file" ]; then
         echo "BROKEN $name: no file $file"
-        failed=1
-        return
+        return 1
     fi
-    local backup unmatched
-    backup=$(mktemp)
-    cp "$file" "$backup"
+    cp "$file" "$copy"
     unmatched=$(unmatched_clause "$file" "$subst")
-    perl -0pi -e "$subst" "$file"
-    if cmp -s "$file" "$backup"; then
+    perl -0pi -e "$subst" "$copy"
+    if cmp -s "$file" "$copy"; then
         echo "INCONCLUSIVE $name: the bug no longer applies to $file"
-        failed=1
+        return 1
     elif [ -n "$unmatched" ]; then
         echo "INCONCLUSIVE $name: part of the bug no longer applies to $file: $unmatched"
-        failed=1
-    elif $lean && ! rebuild_lean; then
-        echo "BROKEN $name: the Lean model doesn't build with the bug, so lake build catches it, not the check"
-        failed=1
-    elif "$@" >/dev/null 2>&1; then
+        return 1
+    fi
+}
+
+# judge <name> <log> <command that must fail> runs the command and prints the
+# outcome. A catch by the go test timeout is marked, since controls that run
+# at once slow each other down.
+judge() {
+    local name="$1" log="$2"
+    shift 2
+    if "$@" >"$log" 2>&1; then
         echo "MISSED $name: the check passed with the bug seeded"
-        failed=1
+    elif grep -q '^panic: test timed out' "$log"; then
+        echo "caught $name (by the go test timeout)"
     else
         echo "caught $name"
     fi
-    cp "$backup" "$file"
-    rm -f "$backup"
+}
+
+overlay_control() {
+    local name="$1" file="$2" subst="$3"
+    shift 3
+    local dir copy compile
+    dir=$(mktemp -d "$work/overlay.XXXXXX")
+    copy="$dir/$(basename "$file")"
+    seed "$name" "$file" "$subst" "$copy" || return
+    printf '{"Replace":{"%s":"%s"}}\n' "$PWD/$file" "$copy" >"$dir/overlay.json"
+    export GOFLAGS="${GOFLAGS:+$GOFLAGS }-overlay=$dir/overlay.json"
+    # A file under testdata is no package of the module's tests: it is built
+    # alone.
+    if [[ $file == */testdata/* ]]; then
+        compile=(go build -o /dev/null "./$(dirname "$file")")
+    else
+        compile=(go test -tags leanmodel -count=1 -run "^\$" "./$(dirname "$file")")
+    fi
+    if ! "${compile[@]}" >/dev/null 2>&1; then
+        echo "BROKEN $name: the bug doesn't compile, so the compiler catches it, not the check"
+    else
+        judge "$name" "$dir/check.log" "$@"
+    fi
+}
+
+in_place_control() {
+    local lean="$1" name="$2" file="$3" subst="$4"
+    shift 4
+    local seeded
+    seeded=$(mktemp "$work/seeded.XXXXXX")
+    seed "$name" "$file" "$subst" "$seeded" || return
+    pending_file=$file pending_backup=$(mktemp "$work/backup.XXXXXX")
+    cp "$file" "$pending_backup"
+    cp "$seeded" "$file"
+    if $lean && ! rebuild_lean; then
+        echo "BROKEN $name: the Lean model doesn't build with the bug, so lake build catches it, not the check"
+    else
+        judge "$name" "$(mktemp "$work/check.XXXXXX")" "$@"
+    fi
+    restore_pending
     if $lean && ! rebuild_lean; then
         echo "BROKEN $name: the Lean model doesn't build once $file is restored"
-        failed=1
     fi
 }
 
@@ -103,6 +180,24 @@ unmatched_clause() {
 }
 
 rebuild_lean() { (cd proof && lake build elrmodel >/dev/null 2>&1); }
+
+# restore_pending puts back the file a control edits in place. The trap runs it
+# when the script stops, so an interrupted run leaves no bug seeded.
+pending_file= pending_backup=
+restore_pending() {
+    if [ -n "$pending_file" ]; then
+        cp "$pending_backup" "$pending_file"
+        pending_file= pending_backup=
+    fi
+}
+cleanup() {
+    restore_pending
+    if [ -n "$work" ] && [ -d "$work" ]; then
+        rm -r -- "$work"
+    fi
+}
+trap cleanup EXIT
+trap 'kill $(jobs -p) 2>/dev/null; wait; cleanup; exit 130' INT TERM
 
 # The walk resolves the φ-nodes of a block it enters to the edge it came in on
 # (checkWalk.enter). Each of these bugs makes it resolve them wrong, or not.
@@ -427,11 +522,20 @@ control "the oracle reads the first return of a run as the run's" internal/leanw
     's/func Ret\(line int, err error\) \{ cur\.ret = &event\{line, id\(err\)\} \}/func Ret(line int, err error) {\n\tif cur.ret == nil {\n\t\tcur.ret = \&event{line, id(err)}\n\t}\n}/' \
     "${oracle_summary[@]}"
 
-echo
+wait
 if [ "$ran" -eq 0 ]; then
     echo "no control ran in shard $shard" >&2
     exit 2
 fi
+failed=0
+for ((p = 1; p <= place; p++)); do
+    [ -f "$work/$p" ] || continue
+    cat "$work/$p"
+    if [ ! -s "$work/$p" ] || grep -qv '^caught ' "$work/$p"; then
+        failed=1
+    fi
+done
+echo
 if [ "$failed" -ne 0 ]; then
     echo "$ran controls ran, and at least one is not caught"
     exit 1
