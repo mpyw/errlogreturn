@@ -109,9 +109,10 @@ jobs:
         include:
           - name: Proof
             run: ./proof/verify.sh && go test -tags leanmodel -count=1 -timeout 20m ./...
-          # Each seeded bug must make a check fail. A control costs up to 10
-          # minutes, the go test timeout, which counts as inconclusive. The
-          # walk's controls run 1000 of its programs to stay well within it. The
+          # Each seeded bug must make a check fail. A control costs up to its
+          # go test timeout, 10 minutes, and a timeout counts as inconclusive.
+          # The walk's controls run 1000 of its programs with a 20-minute
+          # timeout, because a seeded bug can make the model slower. The
           # shards are the places of controls.sh modulo 12. Within a job, the
           # controls on Go files run at once, one per CPU, through -overlay.
           - name: Controls 1/12

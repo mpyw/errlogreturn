@@ -269,8 +269,10 @@ controls() {
 # The walk's controls hold the analyzer to the Lean model on 1000 programs, not
 # the 4000 of CI. The first 1000 are the same programs, and the model alone
 # takes minutes on 4000, which several controls at once push past the go test
-# timeout.
-walk=(env ELR_LEAN_PROGRAMS=1000 go test -tags leanmodel -count=1 -run TestAnalyzerAgreesWithLean ./internal/leanwalk)
+# timeout. A seeded bug can still make the model slower: with no loops it takes
+# 1.7 times as long, 10.5 minutes on CI. So these run with the 20-minute timeout
+# of the Proof job, not the default 10 minutes.
+walk=(env ELR_LEAN_PROGRAMS=1000 go test -tags leanmodel -count=1 -timeout 20m -run TestAnalyzerAgreesWithLean ./internal/leanwalk)
 
 # The walk resolves the φ-nodes of a block it enters to the edge it came in on
 # (checkWalk.enter). Each of these bugs makes it resolve them wrong, or not.
