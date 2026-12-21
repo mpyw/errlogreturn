@@ -387,10 +387,13 @@ func writesAsk(t *testing.T, clusters []*writesCluster) {
 // fact lists for it.
 func writesExtract(t *testing.T, p int, src writesSource, res *analysistest.Result) []*writesCluster {
 	t.Helper()
-	info, ok := res.Pass.ResultOf[buildssa.Analyzer].(*buildssa.SSA)
-	if !ok {
-		t.Fatal("the pass has no SSA")
+	// errlogreturn runs buildssa from its own Run and keeps no result, so
+	// build the same SSA again from the pass it analyzed.
+	result, err := buildssa.Analyzer.Run(res.Pass)
+	if err != nil {
+		t.Fatal(err)
 	}
+	info := result.(*buildssa.SSA)
 	byName := make(map[string]*ssa.Function)
 	for _, fn := range info.SrcFuncs {
 		byName[fn.Name()] = fn

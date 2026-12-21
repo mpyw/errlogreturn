@@ -9,7 +9,7 @@ import (
 	"fmt"
 
 	"golang.org/x/tools/go/analysis"
-	"golang.org/x/tools/go/analysis/passes/buildssa"
+	"golang.org/x/tools/go/analysis/passes/ctrlflow"
 	"golang.org/x/tools/go/analysis/passes/inspect"
 
 	"github.com/mpyw/errlogreturn/internal"
@@ -19,10 +19,20 @@ import (
 // Analyzer reports an error that is both logged and returned on one path. It
 // takes its settings from flags, as the errlogreturn command and go vet give
 // them. A program that holds its own settings builds an analyzer with New.
+//
+// It exports what it finds about a package's functions as facts, so drivers
+// run it on every dependency first, the standard library included. The
+// checker keeps the result of every analyzer an action requires until the
+// whole run ends, so requiring buildssa kept the SSA of every dependency alive
+// at once (#83). buildssa is therefore not required but run from Run, and its
+// SSA is released when the pass ends. errlogreturn requires ctrlflow, which
+// buildssa reads and which already runs on every dependency for its own facts,
+// and inspect, which ctrlflow requires, so its inspector is not built twice.
 var Analyzer = analyzerWithFlags()
 
-// ErrNoSSA is returned when the pass carries no buildssa result, which means
-// the analyzer was registered without its requirement.
+// ErrNoSSA is returned when the pass carries no ctrlflow result, which
+// buildssa reads to build the SSA. It means the analyzer was registered
+// without its requirement.
 var ErrNoSSA = internal.ErrRunWithoutSSA
 
 // ErrNoInspector is returned when the pass carries no inspect result, which
@@ -69,7 +79,7 @@ func analyzerBuild(config func() internal.Config) *analysis.Analyzer {
 		Name:      "errlogreturn",
 		Doc:       "reports an error that is both logged and returned",
 		URL:       "https://github.com/mpyw/errlogreturn",
-		Requires:  []*analysis.Analyzer{buildssa.Analyzer, inspect.Analyzer},
+		Requires:  []*analysis.Analyzer{ctrlflow.Analyzer, inspect.Analyzer},
 		FactTypes: []analysis.Fact{new(internal.Fact)},
 		Run: func(pass *analysis.Pass) (any, error) {
 			return internal.Run(pass, config())
