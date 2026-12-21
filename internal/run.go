@@ -23,6 +23,7 @@ import (
 
 	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/analysis/passes/buildssa"
+	"golang.org/x/tools/go/analysis/passes/ctrlflow"
 	"golang.org/x/tools/go/analysis/passes/inspect"
 	"golang.org/x/tools/go/ast/inspector"
 	"golang.org/x/tools/go/ssa"
@@ -30,9 +31,10 @@ import (
 	"github.com/mpyw/errlogreturn/internal/typeutil"
 )
 
-// ErrRunWithoutSSA is returned by Run when the pass carries no buildssa
-// result, which means the analyzer was registered without its requirement.
-var ErrRunWithoutSSA = errors.New("errlogreturn: buildssa result missing")
+// ErrRunWithoutSSA is returned by Run when the pass carries no ctrlflow
+// result, which buildssa reads to build the SSA. It means the analyzer was
+// registered without its requirement.
+var ErrRunWithoutSSA = errors.New("errlogreturn: ctrlflow result missing")
 
 // ErrRunWithoutInspector is returned by Run when the pass carries no inspect
 // result, which means the analyzer was registered without its requirement.
@@ -40,14 +42,18 @@ var ErrRunWithoutInspector = errors.New("errlogreturn: inspect result missing")
 
 // Run analyzes one package.
 func Run(pass *analysis.Pass, cfg Config) (any, error) {
-	info, ok := pass.ResultOf[buildssa.Analyzer].(*buildssa.SSA)
-	if !ok {
+	if _, ok := pass.ResultOf[ctrlflow.Analyzer].(*ctrlflow.CFGs); !ok {
 		return nil, ErrRunWithoutSSA
 	}
 	insp, ok := pass.ResultOf[inspect.Analyzer].(*inspector.Inspector)
 	if !ok {
 		return nil, ErrRunWithoutInspector
 	}
+	result, err := buildssa.Analyzer.Run(pass)
+	if err != nil {
+		return nil, err
+	}
+	info := result.(*buildssa.SSA)
 	c := newChecker(pass, insp, cfg)
 	for _, p := range c.directives.Problems() {
 		pass.Report(analysis.Diagnostic{Pos: p.Pos, Message: p.Message})

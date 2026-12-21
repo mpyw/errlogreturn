@@ -216,10 +216,13 @@ func summaryList(l []int) []int {
 // the analyzer reported the call in its caller. It returns the package's clusters.
 func summaryExtract(t *testing.T, p int, src genSummarySource, res *analysistest.Result) []*summaryCluster {
 	t.Helper()
-	info, ok := res.Pass.ResultOf[buildssa.Analyzer].(*buildssa.SSA)
-	if !ok {
-		t.Fatal("the pass has no SSA")
+	// errlogreturn runs buildssa from its own Run and keeps no result, so
+	// build the same SSA again from the pass it analyzed.
+	result, err := buildssa.Analyzer.Run(res.Pass)
+	if err != nil {
+		t.Fatal(err)
 	}
+	info := result.(*buildssa.SSA)
 	byName := make(map[string]*ssa.Function)
 	for _, fn := range info.SrcFuncs {
 		byName[fn.Name()] = fn
