@@ -2,11 +2,14 @@ the generator writes no call of a helper
 
 Floors: a generator that stops writing a shape fails the test, instead of passing it by not
 trying.
+genStmt writes a call of a helper in two branches, one that keeps the result and one that does
+not, so the bug turns off both. With one left, genStmt still writes such calls. The two
+result calls that are written outside genStmt stay.
 
 Check: go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
 
 diff --git a/internal/leanwalk/gen_test.go b/internal/leanwalk/gen_test.go
-index 41cd6c3e2f10..14847582050d 100644
+index 41cd6c3e2f10..d7ef35c76a77 100644
 --- a/internal/leanwalk/gen_test.go
 +++ b/internal/leanwalk/gen_test.go
 @@ -255,7 +255,7 @@
@@ -27,7 +30,7 @@ index 41cd6c3e2f10..14847582050d 100644
  		f.body = append(f.body, g.genCallMotif()...)
  	case !g.helper && g.genPick(20):
  		f.body = append(f.body, g.genRetryMotif()...)
-@@ -623,7 +623,7 @@
+@@ -623,10 +623,10 @@
  
  // genStmt generates one statement. A branch nests to g.depth.
  func (g *genGen) genStmt(depth int) genStmt {
@@ -35,4 +38,8 @@ index 41cd6c3e2f10..14847582050d 100644
 +	if false {
  		return g.genResultCall()
  	}
- 	if g.helper && g.genPick(9) {
+-	if g.helper && g.genPick(9) {
++	if false {
+ 		return g.genCallStmt()
+ 	}
+ 	for {
