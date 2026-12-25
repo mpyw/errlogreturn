@@ -44,7 +44,7 @@ inductive Resolves (res : List BlockId → ValId → Option (ValId × List Block
   | step {τ τ' : List BlockId} {x e u : ValId} :
       res τ x = some (e, τ') → Resolves res τ' e u → Resolves res τ x u
 
-theorem trace_ne_nil {res : List BlockId → ValId → Option (ValId × List BlockId)} :
+private theorem trace_ne_nil {res : List BlockId → ValId → Option (ValId × List BlockId)} :
     ∀ (n : Nat) (τ : List BlockId) (x : ValId) (ch : List ValId),
       trace res n τ x = some ch → ch ≠ [] := by
   intro n
@@ -61,7 +61,7 @@ theorem trace_ne_nil {res : List BlockId → ValId → Option (ValId × List Blo
       obtain ⟨ch', _, rfl⟩ := h
       simp
 
-theorem trace_resolves {res : List BlockId → ValId → Option (ValId × List BlockId)} :
+private theorem trace_resolves {res : List BlockId → ValId → Option (ValId × List BlockId)} :
     ∀ (n : Nat) (τ : List BlockId) (x : ValId) (ch : List ValId) (u : ValId),
       trace res n τ x = some ch → ch.getLast? = some u → Resolves res τ x u := by
   intro n
@@ -86,7 +86,7 @@ theorem trace_resolves {res : List BlockId → ValId → Option (ValId × List B
       | cons y ys => exact Resolves.step hr (ih τ' e _ u hch' (by simpa using hl))
 
 /-- A φ-node that the walk resolved is one of a block of the trail. -/
-theorem resolved_dst {x : ValId} {r : ValId × List BlockId} :
+private theorem resolved_dst {x : ValId} {r : ValId × List BlockId} :
     ∀ (τ : List BlockId), P.resolved τ x = some r → ∃ t ∈ τ, ∃ φ, P.phiOf t x = some φ := by
   intro τ
   induction τ with
@@ -112,7 +112,7 @@ theorem head_cons {σ : List BlockId} {b : BlockId} (h : σ.head? = some b) :
 
 /-- The block a walk is in decides what a run hands back, so the run that follows the
 same blocks hands back the same. -/
-theorem returns_append {σ : List BlockId} {b : BlockId} (h : σ.head? = some b)
+private theorem returns_append {σ : List BlockId} {b : BlockId} (h : σ.head? = some b)
     (steps : List BlockId) : P.returns (steps ++ σ) = P.returns (steps ++ [b]) := by
   obtain ⟨σ', rfl⟩ := head_cons h
   cases steps <;> simp [Prog.returns]
@@ -126,7 +126,7 @@ at the trail before the block too (`Prog.resolved`). So a φ-node that reads a �
 the walk entered later, as the φ-nodes of a loop that swap two variables do, is read as the run
 reads it. A value that no block of `B` defines is the one the run held at the log, and the
 origin `u` is such a value (`hu`). -/
-theorem val_resolved (hwf : WF P) {σ : List BlockId} {b : BlockId} (hσ : σ.head? = some b)
+private theorem val_resolved (hwf : WF P) {σ : List BlockId} {b : BlockId} (hσ : σ.head? = some b)
     {u : ValId} :
     ∀ (B : List BlockId), (∀ t ∈ B, ∀ blk, P.block? t = some blk → u ∉ blk.defs) → ∀ x,
       Resolves P.resolved (B ++ [b]) x u →
@@ -205,7 +205,7 @@ theorem val_resolved (hwf : WF P) {σ : List BlockId} {b : BlockId} (hσ : σ.he
 
 /-! ## A report is a path every run can follow -/
 
-theorem logsFrom_mem {v : ValId} : ∀ (l : List Instr) (k i : Nat),
+private theorem logsFrom_mem {v : ValId} : ∀ (l : List Instr) (k i : Nat),
     (i, v) ∈ logsFrom k l → Instr.log v ∈ l := by
   intro l
   induction l with
@@ -222,7 +222,7 @@ theorem logsFrom_mem {v : ValId} : ∀ (l : List Instr) (k i : Nat),
       · exact List.mem_cons_self ..
       · exact List.mem_cons_of_mem _ (ih _ _ h)
 
-theorem sites_mem {b i v : Nat} (h : (b, i, v) ∈ P.sites) :
+private theorem sites_mem {b i v : Nat} (h : (b, i, v) ∈ P.sites) :
     ∃ blk, P.block? b = some blk ∧ Instr.log v ∈ blk.body := by
   unfold Prog.sites at h
   simp only [List.mem_flatMap, List.mem_range] at h
@@ -236,7 +236,7 @@ theorem sites_mem {b i v : Nat} (h : (b, i, v) ∈ P.sites) :
 
 /-- What a report holds: the call it is about, the walk, and the return it reaches, whose
 origin no block of the walk defines again. -/
-theorem mem_reports {r : Report} (hr : r ∈ P.reports) :
+private theorem mem_reports {r : Report} (hr : r ∈ P.reports) :
     (r.site.1, r.site.2, r.logged) ∈ P.sites ∧ r.steps ∈ P.walks r.site.1 P.n [] ∧
     ∃ w, P.returns (r.steps ++ [r.site.1]) = some w ∧
       Resolves P.resolved (r.steps ++ [r.site.1]) w r.logged ∧
@@ -275,7 +275,7 @@ Everything that makes the report is in the walk: the φ-nodes it resolved are of
 walk entered after the log, and a φ-node of an earlier block stands for itself. So `σ`, the
 run before the log, is free. A merge earlier than the log may have taken either edge, and
 the report is still right. This is why the walk may not expand such a merge to all of its
-edges (`expand_unsound`). The run may also have been round a loop and entered the walk's
+edges. The run may also have been round a loop and entered the walk's
 blocks before: a value that the walk defines again is a new error, so the report stands
 only for the one the log call held. The walk leaves out the loop exits of `Prog.exits`, and
 that costs the proof nothing: it still follows edges, so every run it makes is a run

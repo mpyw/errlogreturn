@@ -13,7 +13,7 @@ a check can list.
 
 A φ-node may read a φ-node of a block on a cycle with its own, as the φ-nodes of a loop that
 swap two variables do (`Prog.phiCycle`). That is SSA, and the model covers it: the walk reads
-such an operand as it stood when it entered the block (`Prog.resolved`, `swap_reports_hold`).
+such an operand as it stood when it entered the block (`Prog.resolved`).
 -/
 
 namespace ErrLogReturn
@@ -114,7 +114,7 @@ def Prog.wfB (P : Prog) : Bool :=
 
 /-- Some φ-node reads a φ-node of a block on a cycle with its own, as `prev, cur = cur, mk()` in
 a loop does. It is no check: the generator counts the programs that have one, since the rule that
-read an operand by reference was wrong on them (`swap_unsound`, #60). -/
+read an operand by reference was wrong on them (#60). -/
 def Prog.phiCycle (P : Prog) : Bool :=
   (List.range P.n).any fun t =>
     match P.block? t with

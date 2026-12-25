@@ -35,7 +35,7 @@ theorem Trail.suffix {A B : List BlockId} (h : Trail P (A ++ B)) (hB : B ≠ [])
     | cons a' A => exact h.tail
 
 /-- A trail goes down: each block is later than the one before it. -/
-theorem Trail.pairwise (hf : ∀ p t, t ∈ P.succs p → p < t) {τ : List BlockId}
+private theorem Trail.pairwise (hf : ∀ p t, t ∈ P.succs p → p < t) {τ : List BlockId}
     (h : Trail P τ) : τ.Pairwise (fun a b => b < a) := by
   induction h with
   | entry => simp

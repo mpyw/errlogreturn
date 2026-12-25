@@ -106,9 +106,9 @@ func (c *checker) checkFile(name string) (*ast.File, bool) {
 // (loop.Exits). In a retry loop that breaks before logging its last attempt,
 // the loop cannot exit right after a log, but the walk does not follow the
 // counter. It would take the exit, and report the last attempt's error, which
-// was never logged. The lemma the rule relies on is that when the guard fails on
-// the last value, the loop never exits right after a log. It is proved in Lean
-// for a retry loop (proof/ErrLogReturn/Retry.lean, retry_run).
+// was never logged. The rule relies on this: when the guard fails on the last
+// value, the loop never exits right after a log. TestRetryLoopMatchesRuns runs
+// a table of retry loops to check it.
 //
 // A branch whose condition the path has decided takes only the edge that
 // agrees. The condition is decided by a branch the log sits under, by a

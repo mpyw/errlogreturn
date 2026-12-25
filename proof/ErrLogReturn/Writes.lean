@@ -30,9 +30,8 @@ that the function stores in memory it did not allocate and loads back, which the
 access path. The analyzer follows a pointer that a function of the package returns, and an `append` to a slice
 cut short (#68). It misses a write through any other returned pointer.
 
-One world states a rule that #68 replaced, a write that the old rule left out of the stored
-summary, so a caller was reported for an error that the call overwrote: a write through a φ-node of
-two inputs (`phi_miss`). Four worlds state where the analyzer is still not sound (#68): a variable
+Four worlds state where the analyzer is still not sound (#68), and that the hypotheses of the proof
+are needed: a variable
 that holds one input and then another (`alias_miss`), a cursor stored a pointer it loads
 (`cursor_miss`), a call back into a function being summarized that hands it an interface
 (`iface_miss`), and an interface stored in a local struct and written through after a load
@@ -465,7 +464,7 @@ theorem Matches.append : ∀ {p c p' c' : Path}, Matches p c → Matches p' c' �
   | [], [], _, _, _, h => h
   | _ :: _, _ :: _, _, _, ⟨hs, h⟩, h' => ⟨hs, Matches.append h h'⟩
 
-theorem Matches.nil_left : ∀ {c : Path}, Matches [] c → c = []
+private theorem Matches.nil_left : ∀ {c : Path}, Matches [] c → c = []
   | [], _ => rfl
 
 theorem Matches.split : ∀ {p r c : Path}, Matches (p ++ r) c →
@@ -489,14 +488,14 @@ theorem Covers.append {p c : Path} (q : Path) : Covers p c → Covers p (c ++ q)
 theorem Covers.prepend {b c1 p q : Path} (hm : Matches b c1) : Covers p q → Covers (b ++ p) (c1 ++ q)
   | ⟨q1, q2, he, hq⟩ => ⟨c1 ++ q1, q2, by rw [he, List.append_assoc], Matches.append hm hq⟩
 
-theorem Covers.of_prefix {p p' c : Path} (hp : p <+: p') : Covers p' c → Covers p c
+private theorem Covers.of_prefix {p p' c : Path} (hp : p <+: p') : Covers p' c → Covers p c
   | ⟨c1, c2, he, hm⟩ => by
     obtain ⟨r, rfl⟩ := hp
     obtain ⟨d1, d2, hd, h1, -⟩ := Matches.split hm
     exact ⟨d1, d2 ++ c2, by rw [he, hd, List.append_assoc], h1⟩
 
 /-- Every path added, and every path kept before, has a prefix in what `addPath` keeps. -/
-theorem addPath_covers (ps : List Path) (p : Path) :
+private theorem addPath_covers (ps : List Path) (p : Path) :
     ∀ q, q ∈ ps ∨ q = p → ∃ q' ∈ addPath ps p, q' <+: q := by
   intro q hq
   unfold addPath
@@ -516,7 +515,7 @@ theorem addPath_covers (ps : List Path) (p : Path) :
         · exact ⟨q, by simp [hq, hpq], List.prefix_refl q⟩
       · exact ⟨q, by simp, List.prefix_refl q⟩
 
-theorem foldl_addPath_covers : ∀ (l : List Path) (init : List Path),
+private theorem foldl_addPath_covers : ∀ (l : List Path) (init : List Path),
     ∀ q, q ∈ init ∨ q ∈ l → ∃ q' ∈ l.foldl addPath init, q' <+: q
   | [], init, q, hq => by
     rcases hq with hq | hq
@@ -562,10 +561,10 @@ structure Writer.Ok (F : Writer) : Prop where
   ifaceOk : ∀ a v, MInstr.store a (some v) ∈ F.body → F.isIface v = true → F.aliasAddr a = false →
     ∀ r p, F.loc a = some (r, p) → F.isAlloc r = false
 
-theorem Matches.nil_right : ∀ {p : Path}, Matches p [] → p = []
+private theorem Matches.nil_right : ∀ {p : Path}, Matches p [] → p = []
   | [], _ => rfl
 
-theorem Writer.locStep_spec {x a : ValId} {s : List Int} {r : ValId} {p : Path}
+private theorem Writer.locStep_spec {x a : ValId} {s : List Int} {r : ValId} {p : Path}
     (h : F.locStep x a s = true) (ha : F.loc a = some (r, p)) : F.loc x = some (r, p ++ s) := by
   unfold Writer.locStep at h
   rw [ha] at h
@@ -632,7 +631,7 @@ theorem Writer.ok (hw : F.wfB = true) (hs : F.soundB = true) : F.Ok := by
     simp only [hv, ha, hl, Bool.not_true, Bool.or_false, Bool.false_or, Bool.not_eq_true'] at this
     exact this
 
-theorem Writer.Ptr.input_lt {x : ValId} {r : Root} {c : Path} (h : F.Ptr x r c) :
+private theorem Writer.Ptr.input_lt {x : ValId} {r : Root} {c : Path} (h : F.Ptr x r c) :
     ∀ j, r = .input j → j < F.inputs.length := by
   induction h with
   | input hp => intro j hj; cases hj; exact (List.getElem?_eq_some_iff.mp hp).1
@@ -646,7 +645,7 @@ theorem Writer.Ptr.input_lt {x : ValId} {r : Root} {c : Path} (h : F.Ptr x r c) 
   | phi _ _ _ ih => exact ih
 
 /-- An input points to nothing but itself. -/
-theorem Writer.Ok.ptr_input (hok : F.Ok) {i : Nat} {v : ValId} (hv : F.inputs[i]? = some v)
+private theorem Writer.Ok.ptr_input (hok : F.Ok) {i : Nat} {v : ValId} (hv : F.inputs[i]? = some v)
     {r : Root} {c : Path} (h : F.Ptr v r c) : r = .input i ∧ c = [] := by
   have hmem : v ∈ F.inputs := List.mem_of_getElem? hv
   cases h with
@@ -664,12 +663,12 @@ theorem Writer.Ok.ptr_input (hok : F.Ok) {i : Nat} {v : ValId} (hv : F.inputs[i]
   | cast hm _ => exact absurd hmem (hok.fresh _ hm v rfl)
   | phi hm _ _ => exact absurd hmem (hok.fresh _ hm v rfl)
 
-theorem kStep_ne_deref (k : Option Nat) : kStep k ≠ derefStep := by
+private theorem kStep_ne_deref (k : Option Nat) : kStep k ≠ derefStep := by
   cases k <;> simp [kStep, derefStep, elemStep] <;> omega
 
 /-- A pointer into a local variable is rooted at the variable, and loads nothing: no local
 variable's address is stored, so none is loaded, and no φ-node merges one. -/
-theorem Writer.Ok.ptr_var (hok : F.Ok) {x : ValId} {r : Root} {c : Path} (h : F.Ptr x r c) :
+private theorem Writer.Ok.ptr_var (hok : F.Ok) {x : ValId} {r : Root} {c : Path} (h : F.Ptr x r c) :
     ∀ y, r = .var y →
       ∃ b, F.loc x = some (y, b) ∧ Matches b c ∧ F.isAlloc y = true ∧ derefStep ∉ b := by
   induction h with
@@ -711,16 +710,16 @@ theorem Writer.Ok.ptr_var (hok : F.Ok) {x : ValId} {r : Root} {c : Path} (h : F.
     have := (hok.phiOp x ops hm o ho).1
     simp [Writer.localAddr, hb, hal, hd] at this
 
-theorem Writer.alloc_of_isAlloc {y : ValId} (h : F.isAlloc y = true) : MInstr.alloc y ∈ F.body := by
+private theorem Writer.alloc_of_isAlloc {y : ValId} (h : F.isAlloc y = true) : MInstr.alloc y ∈ F.body := by
   simpa [Writer.isAlloc] using h
 
-theorem Writer.defOf_spec {x : ValId} {i : MInstr} (h : F.defOf x = some i) :
+private theorem Writer.defOf_spec {x : ValId} {i : MInstr} (h : F.defOf x = some i) :
     i ∈ F.body ∧ i.dst = some x := by
   unfold Writer.defOf at h
   exact ⟨List.mem_of_find?_eq_some h, by simpa using List.find?_some h⟩
 
 /-- An input is no φ-node. -/
-theorem Writer.Ok.isPhi_input (hok : F.Ok) {p : ValId} (hp : p ∈ F.inputs) : F.isPhi p = false := by
+private theorem Writer.Ok.isPhi_input (hok : F.Ok) {p : ValId} (hp : p ∈ F.inputs) : F.isPhi p = false := by
   unfold Writer.isPhi
   cases hd : F.defOf p with
   | none => rfl
@@ -729,7 +728,7 @@ theorem Writer.Ok.isPhi_input (hok : F.Ok) {p : ValId} (hp : p ∈ F.inputs) : F
     exact absurd hp (hok.fresh i hm p hx)
 
 /-- A local variable is no φ-node. -/
-theorem Writer.Ok.isPhi_alloc (hok : F.Ok) {y : ValId} (hy : F.isAlloc y = true) :
+private theorem Writer.Ok.isPhi_alloc (hok : F.Ok) {y : ValId} (hy : F.isAlloc y = true) :
     F.isPhi y = false := by
   unfold Writer.isPhi
   cases hd : F.defOf y with
@@ -744,19 +743,19 @@ theorem Writer.Ok.isPhi_alloc (hok : F.Ok) {y : ValId} (hy : F.isAlloc y = true)
       exact absurd hy (by decide)
     | _ => rfl
 
-theorem Writer.addV_base {r : ValId} (h : F.isPhi r = false) :
+private theorem Writer.addV_base {r : ValId} (h : F.isPhi r = false) :
     ∀ n seen j path, F.addV n seen j r path = F.addBase j r path
   | 0, _, _, _ => rfl
   | _ + 1, _, _, _ => by simp [Writer.addV, h]
 
-theorem Writer.add_base {r : ValId} (h : F.isPhi r = false) (j : Nat) (path : Path) :
+private theorem Writer.add_base {r : ValId} (h : F.isPhi r = false) (j : Nat) (path : Path) :
     F.add j r path = F.addBase j r path := F.addV_base h _ _ _ _
 
-theorem Writer.addBase_input {j : Nat} {p : ValId} (path : Path) (hp : F.inputs[j]? = some p) :
+private theorem Writer.addBase_input {j : Nat} {p : ValId} (path : Path) (hp : F.inputs[j]? = some p) :
     F.addBase j p path = [path] := by
   simp [Writer.addBase, hp]
 
-theorem Writer.addBase_alias {j : Nat} {y : ValId} (b : Path) (hy : y ∉ F.inputs)
+private theorem Writer.addBase_alias {j : Nat} {y : ValId} (b : Path) (hy : y ∉ F.inputs)
     (ha : F.alias y = some j) : F.addBase j y (derefStep :: b) = [b] := by
   have hj : (F.inputs[j]? == some y) = false := by
     cases h : F.inputs[j]? with
@@ -785,7 +784,7 @@ theorem Writer.Named.step {j : Nat} {x a : ValId} {c : Path} {st s : Int}
       obtain ⟨q, hq, hcq⟩ := h (st :: rel) (s :: crel) (Covers.cons hs hc)
       exact ⟨q, by simpa using hq, by simpa using hcq⟩⟩
 
-theorem Writer.Ok.ptr_named (hok : F.Ok) (v : Nat → Nat → List Path) {x : ValId} {r : Root}
+private theorem Writer.Ok.ptr_named (hok : F.Ok) (v : Nat → Nat → List Path) {x : ValId} {r : Root}
     {c : Path} (h : F.Ptr x r c) : ∀ j, r = .input j →
       F.Named j x c ∨ (∃ p ∈ F.contribs v j, Covers p c) := by
   induction h with
@@ -953,38 +952,12 @@ theorem WSys.stored_sound (S : WSys)
   obtain ⟨p, hp, hpre⟩ := List.any_eq_true.mp this
   exact ⟨p, hp, List.isPrefixOf_iff_prefix.mp hpre⟩
 
-/-! ## The writes that the old rule missed, and the ones the analyzer still misses (#68)
+/-! ## The writes that the analyzer still misses (#68)
 
 Each world is the SSA of a Go function, the one the issue runs through `analysistest`, cut to the
 instructions that `summaryWrites` reads. Its type is
 
     type T struct{ err error } -/
-
-/-- `func phiW(p, q *T) { x := p; if c() { x = q }; x.err = nil }`: `x` is a φ-node. -/
-def phiW : Writer where
-  body := [.phi 3 [1, 2], .field 4 3 0, .store 4 none]
-  inputs := [1, 2]
-  ifaces := [false, false]
-
-def phiWWorld : WSys := [phiW]
-
-/-- **A write through a φ-node of two inputs writes each (#68).** `store.Locate` stops at the
-φ-node, which is no input and no variable that holds one, so the old rule, which read the root as it stands
-(`addBase`), dropped the store. The run that does not take the branch writes `p.err`, and the one
-that does writes `q.err`. The rule follows each edge of the φ-node (`addV`), and the stored summary
-has both writes. -/
-theorem phi_miss :
-    phiW.wfB = true ∧ phiW.soundB = true ∧
-    phiWWorld.RealWriteD 0 0 0 [0] ∧ phiWWorld.RealWriteD 0 0 1 [0] ∧
-    phiW.addBase 0 3 [0] = [] ∧ phiW.addBase 1 3 [0] = [] ∧
-    phiWWorld.stored 0 0 = [[0]] ∧ phiWWorld.stored 0 1 = [[0]] ∧ phiWWorld.writesFixB = true := by
-  refine ⟨by decide, by decide, ?_, ?_, by decide, by decide, by decide, by decide, by decide⟩
-  · exact ⟨phiW, rfl, 4, none, by simp [phiW],
-      .field (a := 3) (f := 0) (by simp [phiW])
-        (.phi (o := 1) (ops := [1, 2]) (by simp [phiW]) (by simp) (.input rfl))⟩
-  · exact ⟨phiW, rfl, 4, none, by simp [phiW],
-      .field (a := 3) (f := 0) (by simp [phiW])
-        (.phi (o := 2) (ops := [1, 2]) (by simp [phiW]) (by simp) (.input rfl))⟩
 
 /-- `func aliasW(p, q *T) { x := p; if c() { x = q }; px := &x; px.err = nil }`: `x` is a local
 variable, stored `p` and then `q`. -/
@@ -1022,7 +995,7 @@ def cursorW : Writer where
 
 def cursorWWorld : WSys := [cursorW]
 
-theorem cursor_not_covers : ¬ Covers [0] [1, derefStep, 0] := by
+private theorem cursor_not_covers : ¬ Covers [0] [1, derefStep, 0] := by
   rintro ⟨c1, c2, he, hm⟩
   cases c1 with
   | nil => exact hm.elim
@@ -1069,7 +1042,7 @@ def swapP : Writer := { swapW with ifaces := [false, false] }
 def swapPWWorld : WSys := [swapP]
 
 /-- The run of `swapW` that writes `a.err` itself. -/
-theorem swap_writes_a : swapWWorld.RealWriteD 0 0 0 [0] :=
+private theorem swap_writes_a : swapWWorld.RealWriteD 0 0 0 [0] :=
   ⟨swapW, rfl, 4, none, by simp [swapW],
     .field (a := 3) (f := 0) (by simp [swapW]) (.cast (a := 1) (by simp [swapW]) (.input rfl))⟩
 

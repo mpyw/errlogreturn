@@ -200,14 +200,7 @@ func TestAnalyzerAgreesWithLeanNoStep(t *testing.T) {
 	}
 	return v0
 }`}
-	src := genSource{text: genHeader}
-	for _, f := range funcs {
-		src.text += "\n"
-		src.first = append(src.first, strings.Count(src.text, "\n")+1)
-		src.text += f + "\n"
-		src.last = append(src.last, strings.Count(src.text, "\n"))
-	}
-	programs := leanRun(t, []genSource{src})
+	programs := leanRun(t, []genSource{leanSource(funcs)})
 	for _, p := range programs {
 		if msg := leanCompare(p); msg != "" {
 			t.Errorf("%s: %s\n%s", p.name, msg, leanDescribe(p))
@@ -215,6 +208,86 @@ func TestAnalyzerAgreesWithLeanNoStep(t *testing.T) {
 	}
 	if got := len(programs[1].reported); got != 1 {
 		t.Errorf("gen0.f1: the analyzer reports %d log calls, want 1", got)
+	}
+}
+
+// leanSource is a package of hand-written functions, named f0, f1 and so on.
+func leanSource(funcs []string) genSource {
+	src := genSource{text: genHeader}
+	for _, f := range funcs {
+		src.text += "\n"
+		src.first = append(src.first, strings.Count(src.text, "\n")+1)
+		src.text += f + "\n"
+		src.last = append(src.last, strings.Count(src.text, "\n"))
+	}
+	return src
+}
+
+// TestRetryLoopMatchesRuns checks the loop-exit rule on every retry loop of a table: the bound, and
+// the guard of the log call. The walk may take the loop's exit after the log only when the guard
+// lets the last attempt log. So the analyzer reports exactly then, the model reports what the
+// analyzer does, and the runs log an error and return it exactly then too. The budget of c() calls
+// covers every attempt, so the runs are all the runs there are.
+func TestRetryLoopMatchesRuns(t *testing.T) {
+	const maxBound, maxGuard = 8, 9
+	ops := []struct {
+		text  string
+		holds func(n, k int) bool
+	}{
+		{"==", func(n, k int) bool { return n == k }},
+		{"!=", func(n, k int) bool { return n != k }},
+		{"<", func(n, k int) bool { return n < k }},
+		{"<=", func(n, k int) bool { return n <= k }},
+		{">", func(n, k int) bool { return n > k }},
+		{">=", func(n, k int) bool { return n >= k }},
+	}
+	var funcs []string
+	var want []bool
+	for bound := 1; bound <= maxBound; bound++ {
+		for _, op := range ops {
+			for k := 0; k <= maxGuard; k++ {
+				funcs = append(funcs, fmt.Sprintf(`func f%d() error {
+	v0 := mk()
+	for i0 := 1; i0 <= %d; i0++ {
+		v0 = mk()
+		if c() {
+			return nil
+		}
+		if i0 %s %d {
+			sink(v0)
+		}
+	}
+	return v0
+}`, len(funcs), bound, op.text, k))
+				want = append(want, op.holds(bound, k))
+			}
+		}
+	}
+	src := leanSource(funcs)
+	programs := leanRun(t, []genSource{src})
+
+	var drivers []oracleFunc
+	var names []string
+	for i, p := range programs {
+		drivers = append(drivers, oracleFunc{name: fmt.Sprintf("f%d", i)})
+		names = append(names, p.name)
+	}
+	bin := oracleBuild(t, []string{src.text}, [][]oracleFunc{drivers})
+	runs := oracleRun(t, bin, maxBound, names)
+	for i, p := range programs {
+		if msg := leanCompare(p); msg != "" {
+			t.Errorf("%s: %s\n%s", p.name, msg, leanDescribe(p))
+		}
+		if got := len(p.reported) > 0; got != want[i] {
+			t.Errorf("%s: the analyzer reports: %v, and the guard lets the last attempt log: %v\n%s", p.name, got, want[i], p.source)
+		}
+		r := runs[p.name]
+		if r.Cut > 0 {
+			t.Errorf("%s: %d runs were cut, want none", p.name, r.Cut)
+		}
+		if got := len(r.Pairs) > 0; got != want[i] {
+			t.Errorf("%s: some run logs an error and returns it: %v, and the guard lets the last attempt log: %v\n%s", p.name, got, want[i], p.source)
+		}
 	}
 }
 
@@ -528,6 +601,12 @@ var leanOracleMins = map[string]int{
 	"reports a run backs only past the first budget": 60,
 	// Genuine log calls that the walk leaves silent and a run backs.
 	"genuine log calls not reported that a run backs": 470,
+	// Log calls that a rejected rule reports, the analyzer does not, and no run within the budget
+	// logs and returns: the false reports each rule was rejected for.
+	"false reports of the rule that expands a merge":            30,
+	"false reports of the rule that compares SSA values":        90,
+	"false reports of the rule that reads an edge by reference": 1,
+	"false reports of the rule that takes every exit of a loop": 110,
 	// Programs whose runs choose the start of a counted loop, and functions with a run cut.
 	"programs whose runs choose a loop's start": 1050,
 	"programs with a run cut":                   1150,
@@ -570,6 +649,25 @@ func (f floorCounts) leanAddRuns(p *leanProgram, r, first oracleReport, runaway 
 	for _, s := range p.answer.Genuine {
 		if !reported[s] && r.oracleLogs(p.ex.logLine[extractSite{s[0], s[1]}]) {
 			f["genuine log calls not reported that a run backs"]++
+		}
+	}
+	if runaway {
+		// Its runs past the budget are not known, so no run refutes a rule there.
+		return
+	}
+	for _, rule := range []struct {
+		name  string
+		sites [][2]int
+	}{
+		{"false reports of the rule that expands a merge", p.answer.Expand},
+		{"false reports of the rule that compares SSA values", p.answer.Naive},
+		{"false reports of the rule that reads an edge by reference", p.answer.ByRef},
+		{"false reports of the rule that takes every exit of a loop", p.answer.NoExits},
+	} {
+		for _, s := range rule.sites {
+			if !reported[s] && !r.oracleLogs(p.ex.logLine[extractSite{s[0], s[1]}]) {
+				f[rule.name]++
+			}
 		}
 	}
 }

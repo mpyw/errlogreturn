@@ -32,7 +32,7 @@ whose walk leaves out an exit of a loop.
 (`checkMaxSteps`) allows. The analyzer matches the model only there (`reportsWithin_eq`), so
 past it the model does not walk. A `prog` that is not well-formed gets `wellFormed: false` and the
 first check it fails. `byRef` lists what the rejected rule that read the operand of a φ-node by
-reference would report (`swap_unsound`), and `phiCycle` says some φ-node reads a φ-node of a block
+reference would report (#60), and `phiCycle` says some φ-node reads a φ-node of a block
 on a cycle with its own, where that rule was wrong.
 -/
 
