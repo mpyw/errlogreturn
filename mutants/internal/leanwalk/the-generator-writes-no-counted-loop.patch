@@ -1,0 +1,37 @@
+the generator writes no counted loop
+
+Floors: a generator that stops writing a shape fails the test, instead of passing it by not
+trying.
+
+Check: env ELR_LEAN_PROGRAMS=1000 go test -tags leanmodel -count=1 -timeout 20m -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+
+diff --git a/internal/leanwalk/gen_test.go b/internal/leanwalk/gen_test.go
+--- a/internal/leanwalk/gen_test.go
++++ b/internal/leanwalk/gen_test.go
+@@ -276,7 +276,7 @@
+ 		f.body = append(f.body, g.genResultMotif()...)
+ 	case g.helper && g.genPick(30):
+ 		f.body = append(f.body, g.genCallMotif()...)
+-	case !g.helper && g.genPick(20):
++	case false:
+ 		f.body = append(f.body, g.genRetryMotif()...)
+ 	case !g.helper && g.genPick(22):
+ 		f.body = append(f.body, g.genLoopMotif()...)
+@@ -561,7 +561,7 @@
+ 
+ // genMaybeCount is the header of a counted loop in a third of the loops that use it.
+ func (g *genGen) genMaybeCount() *genCount {
+-	if g.genPick(35) {
++	if false {
+ 		return g.genCountHeader()
+ 	}
+ 	return nil
+@@ -678,7 +678,7 @@
+ 	g.loops++
+ 	defer func() { g.loops-- }()
+ 	s := genStmt{kind: genLoop, bottom: g.genPick(35)}
+-	if g.genPick(45) {
++	if false {
+ 		s.count = g.genCountHeader()
+ 		g.counters = append(g.counters, s.count.id)
+ 		defer func() { g.counters = g.counters[:len(g.counters)-1] }()

@@ -1,0 +1,20 @@
+the Lean model's summary meets the helpers in the other order
+
+The helpers are met in source order, so that a helper in a cycle reads the entry of one still
+being summarized. The proofs hold for any text Main.lean prints, so only the differential test
+sees a bug in it.
+
+Check: go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+
+diff --git a/proof/Main.lean b/proof/Main.lean
+--- a/proof/Main.lean
++++ b/proof/Main.lean
+@@ -192,7 +192,7 @@
+   | some (i, why) =>
+     return Json.mkObj [("wellFormed", toJson false), ("why", toJson s!"function {i}: {why}")]
+   | none =>
+-    let view := S.analyzeAll.logs
++    let view := (S.analyze (List.range S.length).reverse).logs
+     let reversed := (S.analyze (List.range S.length).reverse).logs
+     let opt := S.opt
+     let inputs := fun g => List.range ((S[g]?.map (·.inputs.length)).getD 0)

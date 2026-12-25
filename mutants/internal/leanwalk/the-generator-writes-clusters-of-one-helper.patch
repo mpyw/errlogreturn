@@ -1,0 +1,19 @@
+the generator writes clusters of one helper
+
+Floors: a generator that stops writing a shape fails the test, instead of passing it by not
+trying.
+
+Check: go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+
+diff --git a/internal/leanwalk/gen_test.go b/internal/leanwalk/gen_test.go
+--- a/internal/leanwalk/gen_test.go
++++ b/internal/leanwalk/gen_test.go
+@@ -1076,7 +1076,7 @@
+ 	w := &genWriter{lines: strings.Split(strings.TrimRight(genHeader, "\n"), "\n")}
+ 	var src genSummarySource
+ 	for len(src.funcs) < n {
+-		size := min(n-len(src.funcs), []int{1, 1, 1, 2, 2, 2, 3, 3, 4}[r.IntN(9)])
++		size := min(n-len(src.funcs), 1)
+ 		g.base = len(src.funcs)
+ 		g.acyclic = r.IntN(100) < 30
+ 		g.cluster = make([]int, size)

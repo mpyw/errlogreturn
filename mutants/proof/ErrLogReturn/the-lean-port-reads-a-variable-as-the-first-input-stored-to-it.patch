@@ -1,0 +1,20 @@
+the Lean port reads a variable as the first input stored to it
+
+The proofs state the writes rule (writes_sound). A port that reads a variable as the first input
+stored to it fails them before the differential test runs.
+
+Check: cd proof && lake build
+Build: cd proof && lake build ErrLogReturn.Writes
+
+diff --git a/proof/ErrLogReturn/Writes.lean b/proof/ErrLogReturn/Writes.lean
+--- a/proof/ErrLogReturn/Writes.lean
++++ b/proof/ErrLogReturn/Writes.lean
+@@ -132,7 +132,7 @@
+     | .store a (some v) =>
+       if a == y && F.isAlloc a then
+         match F.inputs.findIdx? (· == v) with
+-        | some j => some j
++        | some j => acc.or (some j)
+         | none => acc
+       else acc
+     | _ => acc) none

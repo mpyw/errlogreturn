@@ -1,0 +1,26 @@
+the oracle reads the first return of a run as the run's
+
+The oracle runs the generated programs (internal/leanwalk/oracle_test.go, on the runtime in
+internal/leanwalk/testdata/oracle/rt), and holds the model and the analyzer to what the runs do. A
+bug in how the oracle runs a program, or reads a run, must fail it, not pass it by backing
+nothing.
+
+Check: go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+Build: go build -o /dev/null ./internal/leanwalk/testdata/oracle/rt
+
+diff --git a/internal/leanwalk/testdata/oracle/rt/rt.go b/internal/leanwalk/testdata/oracle/rt/rt.go
+--- a/internal/leanwalk/testdata/oracle/rt/rt.go
++++ b/internal/leanwalk/testdata/oracle/rt/rt.go
+@@ -114,7 +114,11 @@
+ 
+ // Ret records that the return at line returned err. The function that
+ // Explore runs returns last, so the last record of a run is its return.
+-func Ret(line int, err error) { cur.ret = &event{line, id(err)} }
++func Ret(line int, err error) {
++	if cur.ret == nil {
++		cur.ret = &event{line, id(err)}
++	}
++}
+ 
+ // Tick counts a call or an iteration of a loop.
+ func Tick() {

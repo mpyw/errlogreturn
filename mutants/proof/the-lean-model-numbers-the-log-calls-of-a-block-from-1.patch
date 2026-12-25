@@ -1,0 +1,19 @@
+the Lean model numbers the log calls of a block from 1
+
+The proofs hold for any text Main.lean prints, so only the differential test sees a bug in it: the
+floors count what it prints, and the test holds each return and each log call to the analyzer's.
+
+Check: env ELR_LEAN_PROGRAMS=1000 go test -tags leanmodel -count=1 -timeout 20m -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+
+diff --git a/proof/Main.lean b/proof/Main.lean
+--- a/proof/Main.lean
++++ b/proof/Main.lean
+@@ -142,7 +142,7 @@
+ def reportJson (P : Prog) (r : Report) : Json :=
+   let logged := r.logged
+   Json.mkObj [
+-    ("site", siteJson r.site),
++    ("site", siteJson (r.site.1, r.site.2 + 1)),
+     ("logged", toJson r.logged),
+     ("ret", toJson r.ret),
+     ("steps", toJson r.steps.reverse),

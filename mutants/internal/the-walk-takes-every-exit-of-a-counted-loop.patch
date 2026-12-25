@@ -1,0 +1,25 @@
+the walk takes every exit of a counted loop
+
+A loop ends by a test of its counter, and the walk from a log does not take an exit that cannot
+follow it (loop.Exits, TestRetryLoopMatchesRuns).
+
+Check: env ELR_LEAN_PROGRAMS=1000 go test -tags leanmodel -count=1 -timeout 20m -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+
+diff --git a/internal/check.go b/internal/check.go
+--- a/internal/check.go
++++ b/internal/check.go
+@@ -143,7 +143,7 @@
+ 	// would double the sets.
+ 	w := &checkWalk{
+ 		c: c, fn: fn, u: u, logBlock: b, logIndex: i, logged: logged,
+-		exits:  loop.Exits(b),
++		exits:  nil,
+ 		reads:  c.checkReads(fn),
+ 		keysOf: make(map[ssa.Value][]ssa.Value),
+ 		cut:    make(map[ssa.Value]bool),
+@@ -1358,3 +1358,5 @@
+ 	}
+ 	return known, true
+ }
++
++var _ = loop.Exits

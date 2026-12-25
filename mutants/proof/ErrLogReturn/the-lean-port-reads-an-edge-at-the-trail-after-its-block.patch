@@ -1,0 +1,21 @@
+the Lean port reads an edge at the trail after its block
+
+An edge is read as it stood when the walk entered the merge's block (cond.Path.Edge), and a stored
+value as it stood at the store (walker.written). Read by reference, at the end of the walk, a swap
+round a loop, prev, cur = cur, mk(), takes the new cur for the old (#60).
+
+Check: cd proof && lake build
+Build: cd proof && lake build ErrLogReturn.Walk
+
+diff --git a/proof/ErrLogReturn/Walk.lean b/proof/ErrLogReturn/Walk.lean
+--- a/proof/ErrLogReturn/Walk.lean
++++ b/proof/ErrLogReturn/Walk.lean
+@@ -41,7 +41,7 @@
+ def Prog.resolved (P : Prog) : List BlockId → ValId → Option (ValId × List BlockId)
+   | t :: p :: rest, x =>
+     match P.phiOf t x with
+-    | some φ => (φ.edge p).map fun e => (e, p :: rest)
++    | some φ => (φ.edge p).map fun e => (e, t :: p :: rest)
+     | none => P.resolved (p :: rest) x
+   | _, _ => none
+ 

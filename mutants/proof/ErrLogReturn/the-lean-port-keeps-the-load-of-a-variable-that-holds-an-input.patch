@@ -1,0 +1,20 @@
+the Lean port keeps the load of a variable that holds an input
+
+The proofs state the writes rule (writes_sound). A port that reads a variable that holds an input
+without its load fails them before the differential test runs.
+
+Check: cd proof && lake build
+Build: cd proof && lake build ErrLogReturn.Writes
+
+diff --git a/proof/ErrLogReturn/Writes.lean b/proof/ErrLogReturn/Writes.lean
+--- a/proof/ErrLogReturn/Writes.lean
++++ b/proof/ErrLogReturn/Writes.lean
+@@ -156,7 +156,7 @@
+ def Writer.addBase (F : Writer) (j : Nat) (r : ValId) (path : Path) : List Path :=
+   if F.inputs[j]? == some r then [path]
+   else if !F.inputs.contains r && F.alias r == some j && path.head? == some derefStep then
+-    [path.tail]
++    [path]
+   else []
+ 
+ /-- `add`, with the φ-nodes being followed in `seen`: at a φ-node, the path below where each edge

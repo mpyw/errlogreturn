@@ -1,0 +1,18 @@
+the walk follows only the first edge of a branch
+
+The walk follows every edge of a branch.
+
+Check: env ELR_LEAN_PROGRAMS=1000 go test -tags leanmodel -count=1 -timeout 20m -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+
+diff --git a/internal/check.go b/internal/check.go
+--- a/internal/check.go
++++ b/internal/check.go
+@@ -261,7 +261,7 @@
+ 	if w.full {
+ 		return nil
+ 	}
+-	for _, s := range cond.Succs(b, &w.path, known) {
++	for _, s := range cond.Succs(b, &w.path, known)[:min(1, len(b.Succs))] {
+ 		if w.exits[[2]*ssa.BasicBlock{b, s}] {
+ 			continue
+ 		}

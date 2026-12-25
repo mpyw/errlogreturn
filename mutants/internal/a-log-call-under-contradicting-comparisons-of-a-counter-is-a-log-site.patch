@@ -1,0 +1,19 @@
+a log call under contradicting comparisons of a counter is a log site
+
+A log call under branches whose comparisons of a counter contradict never runs, and is not
+reported (checkConditions, Prog.dead, #70).
+
+Check: go test -count=1 -run '^TestAnalyzer$' .
+
+diff --git a/internal/check.go b/internal/check.go
+--- a/internal/check.go
++++ b/internal/check.go
+@@ -1238,7 +1238,7 @@
+ 		}
+ 	}
+ 	for b := range live {
+-		if _, ok := checkConditions(b); !ok {
++		if _, ok := checkConditions(b); false && !ok {
+ 			delete(live, b)
+ 		}
+ 	}

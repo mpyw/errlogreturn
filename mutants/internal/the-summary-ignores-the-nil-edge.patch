@@ -1,0 +1,20 @@
+the summary ignores the nil edge
+
+A helper's summary says which inputs it logs on every path that returns, and a caller that hands
+it an error and returns that error is reported (summaryLogs). TestSummaryAgreesWithLean holds that
+to the model (Sys.lean): the nil edge counts.
+
+Check: go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+
+diff --git a/internal/summary.go b/internal/summary.go
+--- a/internal/summary.go
++++ b/internal/summary.go
+@@ -555,7 +555,7 @@
+ 				in = summaryFull(n)
+ 				for _, p := range b.Preds {
+ 					edge := slices.Clone(out[p.Index])
+-					if i, ok := summaryNilEdge(p, b, pos); ok {
++					if i, ok := summaryNilEdge(p, b, pos); ok && false {
+ 						edge[i] = true
+ 					}
+ 					for k := range in {

@@ -1,0 +1,29 @@
+a helper logs an input when one of its returns has
+
+A helper's summary says which inputs it logs on every path that returns, and a caller that hands
+it an error and returns that error is reported (summaryLogs). TestSummaryAgreesWithLean holds that
+to the model (Sys.lean): every return must have logged.
+
+Check: go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+
+diff --git a/internal/summary.go b/internal/summary.go
+--- a/internal/summary.go
++++ b/internal/summary.go
+@@ -573,7 +573,7 @@
+ 		}
+ 	}
+ 
+-	logs := summaryFull(n)
++	logs := make([]bool, n)
+ 	returns := false
+ 	for _, b := range fn.Blocks {
+ 		if _, ok := b.Instrs[len(b.Instrs)-1].(*ssa.Return); !ok {
+@@ -581,7 +581,7 @@
+ 		}
+ 		returns = true
+ 		for k := range logs {
+-			logs[k] = logs[k] && out[b.Index][k]
++			logs[k] = logs[k] || out[b.Index][k]
+ 		}
+ 	}
+ 	if !returns {

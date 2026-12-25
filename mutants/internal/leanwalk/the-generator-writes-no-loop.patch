@@ -1,0 +1,28 @@
+the generator writes no loop
+
+Floors: a generator that stops writing a shape fails the test, instead of passing it by not
+trying.
+
+Check: env ELR_LEAN_PROGRAMS=1000 go test -tags leanmodel -count=1 -timeout 20m -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+
+diff --git a/internal/leanwalk/gen_test.go b/internal/leanwalk/gen_test.go
+--- a/internal/leanwalk/gen_test.go
++++ b/internal/leanwalk/gen_test.go
+@@ -278,7 +278,7 @@
+ 		f.body = append(f.body, g.genCallMotif()...)
+ 	case !g.helper && g.genPick(20):
+ 		f.body = append(f.body, g.genRetryMotif()...)
+-	case !g.helper && g.genPick(22):
++	case false:
+ 		f.body = append(f.body, g.genLoopMotif()...)
+ 	case g.vars > 1 && g.genPick(18):
+ 		f.body = append(f.body, g.genIdentity()...)
+@@ -650,7 +650,7 @@
+ 				return g.genSwitch(depth)
+ 			}
+ 		case n < 85:
+-			if depth < g.depth && g.loops < 2 && !g.helper {
++			if false {
+ 				return g.genLoop(depth)
+ 			}
+ 		case n < 89:

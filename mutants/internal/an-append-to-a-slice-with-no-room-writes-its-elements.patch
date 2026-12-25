@@ -1,0 +1,19 @@
+an append to a slice with no room writes its elements
+
+An append to a slice cut short writes the input (#68). One to a slice with no room, or to a made
+slice, does not.
+
+Check: go test -count=1 -run TestAnalyzer .
+
+diff --git a/internal/callee.go b/internal/callee.go
+--- a/internal/callee.go
++++ b/internal/callee.go
+@@ -147,7 +147,7 @@
+ 			return nil
+ 		}
+ 		// s[:n:n] has no room, so the append copies.
+-		if x.High != nil && x.Max != x.High {
++		if x.High != nil {
+ 			return []ssa.Value{x}
+ 		}
+ 		return calleeResliced(x.X, seen)

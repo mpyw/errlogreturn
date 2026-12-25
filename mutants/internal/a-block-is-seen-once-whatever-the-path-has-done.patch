@@ -1,0 +1,18 @@
+a block is seen once whatever the path has done
+
+A block entered again for another state of what was logged is not skipped (checkSeen).
+
+Check: env ELR_LEAN_PROGRAMS=1000 go test -tags leanmodel -count=1 -timeout 20m -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+
+diff --git a/internal/check.go b/internal/check.go
+--- a/internal/check.go
++++ b/internal/check.go
+@@ -1121,7 +1121,7 @@
+ 	if !w.frozen {
+ 		h += w.writes + w.c.checkWriteHash(s)
+ 	}
+-	return checkSeen{b: s, hash: h}
++	return checkSeen{b: s}
+ }
+ 
+ // checkDep keys what checkDepends has found.

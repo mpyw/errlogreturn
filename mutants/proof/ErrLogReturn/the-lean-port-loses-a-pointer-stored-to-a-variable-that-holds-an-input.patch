@@ -1,0 +1,20 @@
+the Lean port loses a pointer stored to a variable that holds an input
+
+The proofs state the writes rule (writes_sound). A port that loses a pointer stored to a variable
+that holds an input fails them before the differential test runs.
+
+Check: cd proof && lake build
+Build: cd proof && lake build ErrLogReturn.Writes
+
+diff --git a/proof/ErrLogReturn/Writes.lean b/proof/ErrLogReturn/Writes.lean
+--- a/proof/ErrLogReturn/Writes.lean
++++ b/proof/ErrLogReturn/Writes.lean
+@@ -216,7 +216,7 @@
+         | some a => (v h k).flatMap (F.hit j a)
+         | none => []
+     | .store a (some w) =>
+-      if F.aliasAddr a then []
++      if F.isAlloc a && F.inputs.contains w then []
+       else if F.isIface w then []
+       else F.hit j w []
+     | _ => []

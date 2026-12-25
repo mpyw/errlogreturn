@@ -1,0 +1,22 @@
+the oracle records each log call at the line below it
+
+The oracle runs the generated programs (internal/leanwalk/oracle_test.go, on the runtime in
+internal/leanwalk/testdata/oracle/rt), and holds the model and the analyzer to what the runs do. A
+bug in how the oracle runs a program, or reads a run, must fail it, not pass it by backing
+nothing.
+
+Check: env ELR_LEAN_PROGRAMS=1000 go test -tags leanmodel -count=1 -timeout 20m -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+Build: go build -o /dev/null ./internal/leanwalk/testdata/oracle/rt
+
+diff --git a/internal/leanwalk/testdata/oracle/rt/rt.go b/internal/leanwalk/testdata/oracle/rt/rt.go
+--- a/internal/leanwalk/testdata/oracle/rt/rt.go
++++ b/internal/leanwalk/testdata/oracle/rt/rt.go
+@@ -110,7 +110,7 @@
+ }
+ 
+ // Log records that the log call at line logged err.
+-func Log(line int, err error) { cur.logs = append(cur.logs, event{line, id(err)}) }
++func Log(line int, err error) { cur.logs = append(cur.logs, event{line + 1, id(err)}) }
+ 
+ // Ret records that the return at line returned err. The function that
+ // Explore runs returns last, so the last record of a run is its return.

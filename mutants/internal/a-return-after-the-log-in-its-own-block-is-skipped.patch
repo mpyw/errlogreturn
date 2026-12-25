@@ -1,0 +1,16 @@
+a return after the log in its own block is skipped
+
+Check: env ELR_LEAN_PROGRAMS=1000 go test -tags leanmodel -count=1 -timeout 20m -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+
+diff --git a/internal/check.go b/internal/check.go
+--- a/internal/check.go
++++ b/internal/check.go
+@@ -242,7 +242,7 @@
+ 	if w.steps++; w.steps > w.limit {
+ 		return nil
+ 	}
+-	for _, in := range b.Instrs[from:] {
++	for _, in := range b.Instrs[from+1:] {
+ 		ret, ok := in.(*ssa.Return)
+ 		if !ok {
+ 			continue

@@ -1,0 +1,19 @@
+the Lean port takes the side where the input is not nil for the nil edge
+
+The proofs hold for either side of a nil test, and for any order of summarizing, so the
+differential test catches a port that takes the wrong side, or that summarizes a helper again.
+
+Check: go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+
+diff --git a/proof/ErrLogReturn/MustLog.lean b/proof/ErrLogReturn/MustLog.lean
+--- a/proof/ErrLogReturn/MustLog.lean
++++ b/proof/ErrLogReturn/MustLog.lean
+@@ -66,7 +66,7 @@
+ def Prog.nilEdge (P : Prog) (p : ValId) (q t : BlockId) : Bool :=
+   match P.block? q with
+   | some { term := .branch y n, cond := .nilTest x yesIsNil, .. } =>
+-    x == p && t == (if yesIsNil then y else n)
++    x == p && t == (if yesIsNil then n else y)
+   | _ => false
+ 
+ /-- The rejected rule for the nil edge: the side where `p` is not nil. -/

@@ -1,0 +1,19 @@
+a call reads the first input of its callee for every argument
+
+A call to another helper reads that helper's summary (sinkAt), the one of the same position as the
+argument it hands over.
+
+Check: go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+
+diff --git a/internal/sink.go b/internal/sink.go
+--- a/internal/sink.go
++++ b/internal/sink.go
+@@ -51,7 +51,7 @@
+ 	}
+ 	var vals []ssa.Value
+ 	for i, in := range cl.inputs {
+-		if i < len(s.logs) && s.logs[i] {
++		if i < len(s.logs) && s.logs[min(i, 0)] {
+ 			vals = append(vals, in)
+ 		}
+ 	}

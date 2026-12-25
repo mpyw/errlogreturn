@@ -1,0 +1,18 @@
+the walk enters a block it has entered
+
+A path enters a block once. Round a loop, the fresh-value rule has already judged it.
+
+Check: env ELR_LEAN_PROGRAMS=1000 go test -tags leanmodel -count=1 -timeout 20m -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+
+diff --git a/internal/check.go b/internal/check.go
+--- a/internal/check.go
++++ b/internal/check.go
+@@ -265,7 +265,7 @@
+ 		if w.exits[[2]*ssa.BasicBlock{b, s}] {
+ 			continue
+ 		}
+-		if _, again := w.prev[s]; again || s == w.logBlock {
++		if s == w.logBlock {
+ 			// A path enters a block once. Round a loop, the fresh-value
+ 			// rule has already judged it.
+ 			continue

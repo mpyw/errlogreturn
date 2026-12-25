@@ -1,0 +1,28 @@
+the generator writes no test against nil
+
+Floors: a generator that stops writing a shape fails the test, instead of passing it by not
+trying.
+
+Check: go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+
+diff --git a/internal/leanwalk/gen_test.go b/internal/leanwalk/gen_test.go
+--- a/internal/leanwalk/gen_test.go
++++ b/internal/leanwalk/gen_test.go
+@@ -265,7 +265,7 @@
+ 		call := g.genResultCall()
+ 		f.body = append([]genStmt{call, {kind: genLog, src: call.dst}}, f.body...)
+ 	}
+-	if g.helper && g.genPick(35) {
++	if false {
+ 		f.body = append(g.genNilMotif(), f.body...)
+ 	}
+ 	if genEndsList(f.body) {
+@@ -708,7 +708,7 @@
+ 	if len(g.counters) > 0 && g.genPick(30) {
+ 		s.guard = g.genGuardOn(g.counters[g.r.IntN(len(g.counters))])
+ 	}
+-	if g.helper && g.genPick(30) {
++	if false {
+ 		s.guard = g.genNilGuard(g.genVarIdx(), g.genPick(50))
+ 	}
+ 	if g.genPick(55) {

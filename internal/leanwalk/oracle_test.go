@@ -210,7 +210,7 @@ func oracleRun(t *testing.T, bin string, budget int, keys []string) map[string]o
 		}
 		wg.Go(func() {
 			var stderr bytes.Buffer
-			// A generated program that never ends would hold the test, and a control, until the CI
+			// A generated program that never ends would hold the test, and a mutant, until the CI
 			// job's limit. Fail it here instead, naming the functions.
 			ctx, cancel := context.WithTimeout(context.Background(), oracleRunLimit)
 			defer cancel()

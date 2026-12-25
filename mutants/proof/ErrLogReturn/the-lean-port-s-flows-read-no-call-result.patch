@@ -1,0 +1,22 @@
+the Lean port's flows read no call result
+
+The proofs state the flows rule (flows_sound). A port that drops the call result, or follows one
+edge of a φ-node, fails them before the differential test runs.
+
+Check: cd proof && lake build
+Build: cd proof && lake build ErrLogReturn.Sys
+
+diff --git a/proof/ErrLogReturn/Sys.lean b/proof/ErrLogReturn/Sys.lean
+--- a/proof/ErrLogReturn/Sys.lean
++++ b/proof/ErrLogReturn/Sys.lean
+@@ -97,9 +97,7 @@
+   | n + 1, x =>
+     x == p ||
+       P.blocks.any (fun blk => blk.phis.any fun φ =>
+-        φ.dst == x && φ.edges.any fun e => P.flowsFrom v p n e.2) ||
+-      P.resultAny x fun h args =>
+-        (List.range args.length).any fun k => v h k && argCarries (P.flowsFrom v p n) args k
++        φ.dst == x && φ.edges.any fun e => P.flowsFrom v p n e.2)
+ 
+ /-- `carries`, with the result of a call `h(args)` read as the analyzer's must walk reads it
+ (`walkerMustInputs`, which reaches `walker.call`): it carries `p` when an argument `k` does that the

@@ -1,0 +1,20 @@
+a value defined again around a loop is taken for the one logged
+
+A block entered again around a loop defines its values afresh, and the error a call returns in the
+next iteration is not the one logged in this one (checkShares, the fresh argument):
+Fresh.fresh_new.
+
+Check: env ELR_LEAN_PROGRAMS=1000 go test -tags leanmodel -count=1 -timeout 20m -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+
+diff --git a/internal/check.go b/internal/check.go
+--- a/internal/check.go
++++ b/internal/check.go
+@@ -247,7 +247,7 @@
+ 		if !ok {
+ 			continue
+ 		}
+-		got, fresh := w.logged, w.prev
++		got, fresh := w.logged, map[*ssa.BasicBlock]*ssa.BasicBlock(nil)
+ 		along := &store.Along{From: w.logBlock, FromIndex: w.logIndex, Prev: w.prev}
+ 		if w.u.deferred {
+ 			// A deferred call runs at the return, so a variable it

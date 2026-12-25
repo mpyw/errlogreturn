@@ -1,0 +1,20 @@
+the Lean port follows no φ-node
+
+The proofs state the writes rule (writes_sound). A port that follows no φ-node fails them before
+the differential test runs.
+
+Check: cd proof && lake build
+Build: cd proof && lake build ErrLogReturn.Writes
+
+diff --git a/proof/ErrLogReturn/Writes.lean b/proof/ErrLogReturn/Writes.lean
+--- a/proof/ErrLogReturn/Writes.lean
++++ b/proof/ErrLogReturn/Writes.lean
+@@ -164,7 +164,7 @@
+ def Writer.addV (F : Writer) : Nat → List ValId → Nat → ValId → Path → List Path
+   | 0, _, j, r, path => F.addBase j r path
+   | n + 1, seen, j, r, path =>
+-    if F.isPhi r then
++    if false then
+       if seen.contains r then []
+       else (F.phiOps r).flatMap fun o =>
+         match F.loc o with

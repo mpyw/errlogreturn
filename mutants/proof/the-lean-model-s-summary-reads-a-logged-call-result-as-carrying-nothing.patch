@@ -1,0 +1,22 @@
+the Lean model's summary reads a logged call result as carrying nothing
+
+A helper's summary says which inputs may reach its result (flows), and a call result is read
+through the callee's flows (walker.call, calleeFlows). TestSummaryAgreesWithLean holds that to the
+model (Flows.lean, flows_sound): a logged result counts for logs by that may-flow (pick_unsound,
+#62). The proofs hold for any text Main.lean prints, so only the differential test sees a bug in
+it.
+
+Check: go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+
+diff --git a/proof/Main.lean b/proof/Main.lean
+--- a/proof/Main.lean
++++ b/proof/Main.lean
+@@ -210,7 +210,7 @@
+             ("noCalls", toJson (S.G (fun _ _ => false) g k))])),
+         ("logs", toJson ((inputs g).map fun k =>
+           Json.mkObj [
+-            ("must", toJson (view g k)),
++            ("must", toJson (S.noResultLogs view g k)),
+             ("noNil", toJson (S.noNilLogs view g k)),
+             ("nonNil", toJson (S.nonNilLogs view g k)),
+             ("may", toJson (S.mayLogs view g k)),

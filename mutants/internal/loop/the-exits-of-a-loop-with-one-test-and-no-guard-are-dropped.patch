@@ -1,0 +1,19 @@
+the exits of a loop with one test and no guard are dropped
+
+A loop ends by a test of its counter, and the walk from a log does not take an exit that cannot
+follow it (loop.Exits, TestRetryLoopMatchesRuns).
+
+Check: env ELR_LEAN_PROGRAMS=1000 go test -tags leanmodel -count=1 -timeout 20m -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+
+diff --git a/internal/loop/loop.go b/internal/loop/loop.go
+--- a/internal/loop/loop.go
++++ b/internal/loop/loop.go
+@@ -44,7 +44,7 @@
+ 			reads := func(c ssa.Value) bool {
+ 				return Uses(c, phi, make(map[ssa.Value]bool)) || otherCounter(h, phi, c, body)
+ 			}
+-			if len(lc.tests) == 1 && !readsCounter(h, b, lc.isTest, reads) {
++			if false && !readsCounter(h, b, lc.isTest, reads) {
+ 				continue
+ 			}
+ 			for _, t := range lc.tests {

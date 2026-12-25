@@ -1,0 +1,22 @@
+the oracle takes every condition one way
+
+The oracle runs the generated programs (internal/leanwalk/oracle_test.go, on the runtime in
+internal/leanwalk/testdata/oracle/rt), and holds the model and the analyzer to what the runs do. A
+bug in how the oracle runs a program, or reads a run, must fail it, not pass it by backing
+nothing.
+
+Check: env ELR_LEAN_PROGRAMS=1000 go test -tags leanmodel -count=1 -timeout 20m -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+Build: go build -o /dev/null ./internal/leanwalk/testdata/oracle/rt
+
+diff --git a/internal/leanwalk/testdata/oracle/rt/rt.go b/internal/leanwalk/testdata/oracle/rt/rt.go
+--- a/internal/leanwalk/testdata/oracle/rt/rt.go
++++ b/internal/leanwalk/testdata/oracle/rt/rt.go
+@@ -98,7 +98,7 @@
+ 
+ // C is a condition that the run takes either way. It counts against the
+ // budget.
+-func C() bool { return cur.choose(2, true) == 1 }
++func C() bool { return cur.choose(1, true) == 1 }
+ 
+ // Int is the start of a counted loop, from IntMin to IntMax.
+ func Int() int { return IntMin + cur.choose(IntMax-IntMin+1, false) }

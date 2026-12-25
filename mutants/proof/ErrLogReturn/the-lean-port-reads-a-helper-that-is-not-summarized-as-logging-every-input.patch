@@ -1,0 +1,20 @@
+the Lean port reads a helper that is not summarized as logging every input
+
+A port that counts a call of the function itself, or reads a call to another helper wrong
+(Sys.lean), fails logs_sound or analyze_sound before the differential test runs.
+
+Check: cd proof && lake build
+Build: cd proof && lake build ErrLogReturn.Sys
+
+diff --git a/proof/ErrLogReturn/Sys.lean b/proof/ErrLogReturn/Sys.lean
+--- a/proof/ErrLogReturn/Sys.lean
++++ b/proof/ErrLogReturn/Sys.lean
+@@ -579,7 +579,7 @@
+ def Memo.logs (m : Memo) (g k : Nat) : Bool :=
+   match m.get? g with
+   | some l => l.getD k false
+-  | none => false
++  | none => true
+ 
+ def Memo.add (m : Memo) (g : Nat) (l : List Bool) : Memo :=
+   if (m.get? g).isSome then m else m ++ [(g, l)]
