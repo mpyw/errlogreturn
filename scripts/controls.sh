@@ -285,7 +285,7 @@ control "a merge entered after the log is not resolved" internal/check.go \
 # An edge is read as it stood when the walk entered the merge's block
 # (cond.Path.Edge), and a stored value as it stood at the store (walker.written).
 # Read by reference, at the end of the walk, a swap round a loop, prev, cur =
-# cur, mk(), takes the new cur for the old: Fresh.swap_unsound (#60).
+# cur, mk(), takes the new cur for the old (#60).
 control "an edge is read at the end of the walk" internal/cond/cond.go \
     's/return e, d - 1, ok/return e, at, ok/' \
     "${walk[@]}"
@@ -296,7 +296,7 @@ control "the Lean port reads an edge at the trail after its block" proof/ErrLogR
     's/\| some φ => \(φ\.edge p\)\.map fun e => \(e, p :: rest\)/| some φ => (φ.edge p).map fun e => (e, t :: p :: rest)/' \
     bash -c 'cd proof && lake build'
 # A merge the walk has not entered stands for itself (walker.visit). The
-# rejected rule expanded it to all of its edges: Phi.expand_unsound.
+# rejected rule expanded it to all of its edges.
 control "a merge the walk has not entered stands for all its edges" internal/walker.go \
     's/case w\.expand:/case w.expand || w.must == nil:/' \
     "${walk[@]}"
@@ -317,8 +317,7 @@ control "a return after the log in its own block is skipped" internal/check.go \
     "${walk[@]}"
 # A block entered again around a loop defines its values afresh, and the
 # error a call returns in the next iteration is not the one logged in this
-# one (checkShares, the fresh argument): Fresh.fresh_new, and the rejected
-# rule of Fresh.naive_unsound.
+# one (checkShares, the fresh argument): Fresh.fresh_new.
 control "a value defined again around a loop is taken for the one logged" internal/check.go \
     's/got, fresh := w\.logged, w\.prev\n/got, fresh := w.logged, map[*ssa.BasicBlock]*ssa.BasicBlock(nil)\n/' \
     "${walk[@]}"
@@ -352,8 +351,7 @@ control --lean "the Lean model counts no edge of a merge" proof/Main.lean \
     "${walk[@]}"
 
 # A loop ends by a test of its counter, and the walk from a log does not take an
-# exit that cannot follow it (loop.Exits): Retry.loop_exit, and the rejected rule
-# of Retry.loop_exit_naive.
+# exit that cannot follow it (loop.Exits, TestRetryLoopMatchesRuns).
 control "the walk takes every exit of a counted loop" internal/check.go \
     's/exits:  loop\.Exits\(b\),/exits:  nil,/; s/\z/\nvar _ = loop.Exits\n/' \
     "${walk[@]}"
@@ -369,6 +367,9 @@ control "a test after the log is read at the value before it" internal/loop/loop
 control "the generator writes no counted loop" internal/leanwalk/gen_test.go \
     's/case !g\.helper && g\.genPick\(20\):\n\t\tf\.body = append\(f\.body, g\.genRetryMotif\(\)\.\.\.\)/case false:\n\t\tf.body = append(f.body, g.genRetryMotif()...)/; s/if g\.genPick\(45\) \{\n\t\ts\.count = /if false {\n\t\ts.count = /; s/if g\.genPick\(35\) \{\n\t\treturn g\.genCountHeader\(\)/if false {\n\t\treturn g.genCountHeader()/' \
     "${walk[@]}"
+control "the last value of a counter is one step short" internal/loop/loop.go \
+    's/\tif after \{\n\t\tlast \+= step\n\t\}/\tif !after {\n\t\tlast -= step\n\t}/' \
+    go test -tags leanmodel -count=1 -run TestRetryLoopMatchesRuns ./internal/leanwalk
 control --lean "the Lean model reports with the rejected rule that takes every exit of a loop" proof/Main.lean \
     's/\("reports", toJson \(P\.reports\.map/("reports", toJson ((P.reportsWith true false).map/' \
     "${walk[@]}"
@@ -377,21 +378,20 @@ control --lean "the Lean model reports with the rejected rule that takes every e
 control "a log call under contradicting comparisons of a counter is a log site" internal/check.go \
     's/if _, ok := checkConditions\(b\); !ok \{/if _, ok := checkConditions(b); false \&\& !ok {/' \
     go test -count=1 -run '^TestAnalyzer$' .
-# The proofs state the rule's reading of a retry loop. A port that reads the last value of
-# the counter wrong fails them, before the differential test runs.
-control "the Lean port keeps an exit whatever the guard says on the last attempt" proof/ErrLogReturn/Loop.lean \
+# No theorem states which exits the port drops, so the differential test catches a port that
+# reads the last value of the counter wrong.
+control --lean "the Lean port keeps an exit whatever the guard says on the last attempt" proof/ErrLogReturn/Loop.lean \
     's/if !lc\.known \|\| t\.value != lc\.last \|\| !P\.logsAt h b c lc\.last isTest bd/if !lc.known || t.value != lc.last/' \
-    bash -c 'cd proof && lake build'
-control "the Lean port reads the guard at the value before the last" proof/ErrLogReturn/Loop.lean \
+    "${walk[@]}"
+control --lean "the Lean port reads the guard at the value before the last" proof/ErrLogReturn/Loop.lean \
     's/\| \.cmp _ op k => op\.holds last k == yes/| .cmp _ op k => op.holds (last - 1) k == yes/' \
-    bash -c 'cd proof && lake build'
+    "${walk[@]}"
 
 # A helper's summary says which inputs it logs on every path that returns, and a caller that
 # hands it an error and returns that error is reported (summaryLogs). TestSummaryAgreesWithLean
-# holds that to the model (MustLog.lean for one function, Sys.lean across calls): the nil edge counts (nil_edge_counts), only on the nil side
-# (nil_side_unsound), a merge counts what every edge carries (merge_any_edge_unsound), every
-# return must have logged (may_unsound), and a call of the function itself counts for nothing
-# (recursive_miss).
+# holds that to the model (Sys.lean): the nil edge counts, only on the nil side, a merge counts what
+# every edge carries, every return must have logged, and a call of the function itself counts for
+# nothing.
 control "the summary ignores the nil edge" internal/summary.go \
     's/if i, ok := summaryNilEdge\(p, b, pos\); ok \{/if i, ok := summaryNilEdge(p, b, pos); ok \&\& false {/' \
     go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
@@ -413,9 +413,9 @@ control "the generator writes no test against nil" internal/leanwalk/gen_test.go
 control "the generator writes no call of a helper" internal/leanwalk/gen_test.go \
     's/if g\.helper && g\.genPick\(9\) \{/if false {/; s/case g\.helper && g\.genPick\(30\):/case false:/; s/if g\.helper && g\.genPick\(25\) \{\n\t\t\/\/ A call/if false {\n\t\t\/\/ A call/' \
     go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
-# A call to another helper reads that helper's summary (sinkAt, compose_logs), the one of the
+# A call to another helper reads that helper's summary (sinkAt), the one of the
 # same position as the argument it hands over, and the helpers are met in source order, so that
-# a helper in a cycle reads the entry of one still being summarized (order_matters, mutual_miss).
+# a helper in a cycle reads the entry of one still being summarized.
 control "a call to a helper reads what the helper logs as nothing" internal/sink.go \
     's/if i < len\(s\.logs\) && s\.logs\[i\] \{/if i < len(s.logs) \&\& s.logs[i] \&\& cl.fn == nil {/' \
     go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
@@ -440,14 +440,15 @@ control --lean "the Lean model's summary assumes the summary it builds" proof/Ma
 control --lean "the Lean model's summary meets the helpers in the other order" proof/Main.lean \
     's/let view := S\.analyzeAll\.logs/let view := (S.analyze (List.range S.length).reverse).logs/' \
     go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
-# The proofs state each rule's reading of a world. A port that takes the wrong side for the
-# nil edge, counts a call of the function itself, or reads a call to another helper wrong
-# (Sys.lean), fails them before the test runs.
-control "the Lean port takes the side where the input is not nil for the nil edge" proof/ErrLogReturn/MustLog.lean \
+# The proofs hold for either side of a nil test, and for any order of summarizing, so the
+# differential test catches a port that takes the wrong side, or that summarizes a helper again.
+# A port that counts a call of the function itself, or reads a call to another helper wrong
+# (Sys.lean), fails logs_sound or analyze_sound before the test runs.
+control --lean "the Lean port takes the side where the input is not nil for the nil edge" proof/ErrLogReturn/MustLog.lean \
     's/x == p && t == \(if yesIsNil then y else n\)\n  \| _ => false\n\n\/-- The rejected rule/x == p \&\& t == (if yesIsNil then n else y)\n  | _ => false\n\n\/-- The rejected rule/' \
-    bash -c 'cd proof && lake build'
-control "the Lean port counts a call of the function itself" proof/ErrLogReturn/MustLog.lean \
-    's/\| \.callSelf a => self && carries a/| .callSelf a => carries a/' \
+    go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+control "the Lean port counts a call of the function itself" proof/ErrLogReturn/Sys.lean \
+    's/\| \.callSelf a => v self 0 && carries a/| .callSelf a => carries a/' \
     bash -c 'cd proof && lake build'
 control "the Lean port counts a call to a helper whatever it hands over" proof/ErrLogReturn/Sys.lean \
     's/(\| \.callFn h args _ => \(List\.range args\.length\)\.any fun k => v h k) && argCarries carries args k/$1/' \
@@ -455,9 +456,9 @@ control "the Lean port counts a call to a helper whatever it hands over" proof/E
 control "the Lean port reads a helper that is not summarized as logging every input" proof/ErrLogReturn/Sys.lean \
     's/(\| some l => l\.getD k false\n  \| none => )false/${1}true/' \
     bash -c 'cd proof && lake build'
-control "the Lean port summarizes a helper again while it is being summarized" proof/ErrLogReturn/Sys.lean \
+control --lean "the Lean port summarizes a helper again while it is being summarized" proof/ErrLogReturn/Sys.lean \
     's/if \(m\.get\? g\)\.isSome \|\| stack\.contains g then m/if (m.get? g).isSome then m/' \
-    bash -c 'cd proof && lake build'
+    go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
 
 # A helper's summary says which inputs may reach its result (flows), and a call
 # result is read through the callee's flows (walker.call, calleeFlows).
@@ -474,7 +475,7 @@ control "the generator keeps no result of a call" internal/leanwalk/gen_test.go 
     's/if s\.kind == genCallFn \{/if false {/' \
     go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
 # flows is the least table the rule keeps: a call back into a function whose flows are being
-# found reads them again until they stop changing (summaryFlows, inPlace_miss, #65).
+# found reads them again until they stop changing (summaryFlows, #65).
 control "a call back into a function whose flows are being found reads them once" internal/summary.go \
     's/for changed := true; fr\.low == d && changed; \{/for changed := false; fr.low == d \&\& changed; {/' \
     go test -count=1 -run '^TestAnalyzer$' .

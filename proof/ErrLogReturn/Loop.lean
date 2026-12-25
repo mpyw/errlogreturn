@@ -31,56 +31,6 @@ namespace ErrLogReturn
 
 variable {P : Prog}
 
-/-! ## The value of a counter on a run -/
-
-/-- The value counter `x` holds after a run that entered `τ`, the latest block first. At
-the head of its loop it takes the operand of the edge the run came in on: a constant, or its
-own value at the run's earlier visit plus a constant. -/
-def Prog.cval (P : Prog) (x : ValId) : List BlockId → Option Int
-  | [] => none
-  | t :: rest =>
-    match P.block? t with
-    | none => none
-    | some blk =>
-      match blk.counters.find? (·.dst == x) with
-      | none => P.cval x rest
-      | some c =>
-        match rest with
-        | [] => none
-        | p :: _ =>
-          match c.edges.find? (·.1 == p) with
-          | some (_, .const k) => some k
-          | some (_, .free) => none
-          | some (_, .add d) => (P.cval x rest).map (· + d)
-          | none => none
-
-/-- The run `p :: τ` may take the edge to `t`: when a counter decides the branch at `p`, the
-edge is the one that its value takes. -/
-def Prog.canTake (P : Prog) (p : BlockId) (τ : List BlockId) (t : BlockId) : Bool :=
-  match P.block? p with
-  | some { term := .branch y _, cond := .cmp x op k, .. } =>
-    match P.cval x (p :: τ) with
-    | some v => if t == y then op.holds v k else !op.holds v k
-    | none => true
-  | _ => true
-
-/-- The runs that the counters allow: a trail that takes each branch it can. Where the
-analyzer's walk follows every edge, a run follows one. -/
-inductive Run (P : Prog) : List BlockId → Prop where
-  | entry : Run P [0]
-  | step {p t : BlockId} {τ : List BlockId} :
-      Run P (p :: τ) → t ∈ P.succs p → P.canTake p τ t = true → Run P (t :: p :: τ)
-
-theorem Run.inv {t p : BlockId} {τ : List BlockId} (h : Run P (t :: p :: τ)) :
-    Run P (p :: τ) ∧ t ∈ P.succs p ∧ P.canTake p τ t = true := by
-  cases h with
-  | step h1 h2 h3 => exact ⟨h1, h2, h3⟩
-
-theorem Run.trail {τ : List BlockId} (h : Run P τ) : Trail P τ := by
-  induction h with
-  | entry => exact Trail.entry
-  | step _ hs _ ih => exact Trail.step ih hs
-
 /-! ## The loop of a head -/
 
 /-- The immediate dominator of `b` (`ssa.BasicBlock.Idom`). -/

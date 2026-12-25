@@ -3,7 +3,7 @@ import ErrLogReturn.MustLog
 /-!
 # Functions that call each other
 
-`MustLog.lean` proves the summary of one function. A summary is built from the summaries of
+`MustLog.lean` has the parts of the rule for one function. A summary is built from the summaries of
 what the function calls (`summaryLogs`, through `sinkAt`): a call to a helper that logs its
 input `k` is a log of the argument it is handed there. This file is the system of such
 functions, and what the proofs say of it:
@@ -14,8 +14,9 @@ functions, and what the proofs say of it:
 * **Mutual recursion**: the analyzer stores a summary before it fills it in, so a call that
   comes back to a function being summarized reads a summary that logs nothing
   (`Sys.summarize`, which ports `checker.summary`). What it stores is such an assignment
-  (`Sys.analyze_post`), so it is sound whatever order the functions are met in, and what it
-  gives up is a miss (`mutual_miss`), as `recursive_miss` is for one function.
+  (`Sys.analyze_post`), so it is sound whatever order the functions are met in. What it
+  gives up is a miss: a helper that calls itself, or that calls back, may log on every run and
+  be summarized as logging nothing.
 
 The input of a function is a call of its entry block, as in `MustLog.lean`, and the functions
 here have no cycle in their own blocks (`Prog.Forward`). A call hands a value of the caller to
@@ -57,7 +58,7 @@ def Instr.isCall : Instr → Bool
   | .call _ => false
   | .log _ => false
 
-theorem Instr.callOf_isCall {self : Nat} {i : Instr} {c : Nat × List ValId}
+private theorem Instr.callOf_isCall {self : Nat} {i : Instr} {c : Nat × List ValId}
     (h : i.callOf self = some c) : i.isCall = true := by
   cases i <;> simp_all [Instr.callOf, Instr.isCall]
 
@@ -169,7 +170,8 @@ def Sys.flowsFixB (S : Sys) : Bool :=
 
 /-! ## The rule
 
-`logsSys` is `logsBy` with a log of an argument that a callee logs counted as a log. -/
+Every return block has a log of the input on every path to it (`logsSys`). A log of an argument
+that a callee logs counts as a log. A function with no return logs nothing. -/
 
 /-- Block `b` logs the input, in the view `v` of the callees: it has a log call whose argument
 carries it, or a call to a function `h` whose input `k` is logged in `v` (`sinkAt`), with an
@@ -214,7 +216,7 @@ theorem ViewLe.refl (v : Nat → Nat → Bool) : ViewLe v v := fun _ _ h => h
 theorem ViewLe.trans {u v w : Nat → Nat → Bool} (h1 : ViewLe u v) (h2 : ViewLe v w) : ViewLe u w :=
   fun a b h => h2 a b (h1 a b h)
 
-theorem allPaths_mono {nil : BlockId → BlockId → Bool} {gen gen' : BlockId → Bool}
+private theorem allPaths_mono {nil : BlockId → BlockId → Bool} {gen gen' : BlockId → Bool}
     (hg : ∀ b, gen b = true → gen' b = true) :
     ∀ (f : Nat) (b : BlockId), P.allPaths nil gen f b = true → P.allPaths nil gen' f b = true := by
   intro f
@@ -231,7 +233,7 @@ theorem allPaths_mono {nil : BlockId → BlockId → Bool} {gen gen' : BlockId �
       · exact Or.inl h1
       · exact Or.inr (ih q h1)
 
-theorem genSys_mono {self : Nat} {v w : Nat → Nat → Bool} (hvw : ViewLe v w) (carries : ValId → Bool)
+private theorem genSys_mono {self : Nat} {v w : Nat → Nat → Bool} (hvw : ViewLe v w) (carries : ValId → Bool)
     (b : BlockId) : P.genSys self v carries b = true → P.genSys self w carries b = true := by
   unfold Prog.genSys
   cases hb : P.block? b with
@@ -251,7 +253,7 @@ theorem genSys_mono {self : Nat} {v w : Nat → Nat → Bool} (hvw : ViewLe v w)
       obtain ⟨k, hk, h1, h2⟩ := hg
       exact ⟨k, hk, hvw _ _ h1, h2⟩
 
-theorem Sys.F_mono (S : Sys) {v w : Nat → Nat → Bool} (hvw : ViewLe v w) {g j : Nat}
+private theorem Sys.F_mono (S : Sys) {v w : Nat → Nat → Bool} (hvw : ViewLe v w) {g j : Nat}
     (h : S.F v g j = true) : S.F w g j = true := by
   unfold Sys.F at h ⊢
   cases hg : S[g]? with
@@ -266,7 +268,7 @@ theorem Sys.F_mono (S : Sys) {v w : Nat → Nat → Bool} (hvw : ViewLe v w) {g 
       exact ⟨h.1, fun r hr => allPaths_mono (fun b => genSys_mono hvw _ b) _ _ (h.2 r hr)⟩
 
 /-- A function that has a rule for an input exists, and so does its input. -/
-theorem Sys.F_valid (S : Sys) {v : Nat → Nat → Bool} {g j : Nat} (h : S.F v g j = true) :
+private theorem Sys.F_valid (S : Sys) {v : Nat → Nat → Bool} {g j : Nat} (h : S.F v g j = true) :
     ∃ fn p, S[g]? = some fn ∧ fn.inputs[j]? = some p := by
   unfold Sys.F at h
   cases hg : S[g]? with
@@ -285,7 +287,7 @@ def Sys.carriesSoundB (S : Sys) : Bool :=
   S.all fun fn => fn.inputs.all fun p => fn.prog.blocks.all fun blk => blk.body.all fun i =>
     i.reads.all fun a => S.carriesOf fn.prog p a == fn.prog.carries p (fn.prog.n + 1) a
 
-theorem argCarries_congr {c c' : ValId → Bool} {args : List ValId} (h : ∀ a ∈ args, c a = c' a)
+private theorem argCarries_congr {c c' : ValId → Bool} {args : List ValId} (h : ∀ a ∈ args, c a = c' a)
     (k : Nat) : argCarries c args k = argCarries c' args k := by
   unfold argCarries
   cases ha : args[k]? with
@@ -293,7 +295,7 @@ theorem argCarries_congr {c c' : ValId → Bool} {args : List ValId} (h : ∀ a 
   | some a => exact h a (List.mem_of_getElem? ha)
 
 /-- `genSys` reads `carries` only on what a log call or a call reads. -/
-theorem genSys_congr {self : Nat} {v : Nat → Nat → Bool} {c c' : ValId → Bool} (b : BlockId)
+private theorem genSys_congr {self : Nat} {v : Nat → Nat → Bool} {c c' : ValId → Bool} (b : BlockId)
     (h : ∀ blk, P.block? b = some blk → ∀ i ∈ blk.body, ∀ a ∈ i.reads, c a = c' a) :
     P.genSys self v c b = P.genSys self v c' b := by
   unfold Prog.genSys
@@ -320,7 +322,7 @@ theorem genSys_congr {self : Nat} {v : Nat → Nat → Bool} {c c' : ValId → B
         first | simpa only [hc] using hg | simpa only [← hc] using hg
 
 /-- Where `carriesSoundB` holds, the rule reads every log call and call as `carries` does. -/
-theorem Sys.F_carries {S : Sys} (hcs : S.carriesSoundB = true) {v : Nat → Nat → Bool} {g j : Nat}
+private theorem Sys.F_carries {S : Sys} (hcs : S.carriesSoundB = true) {v : Nat → Nat → Bool} {g j : Nat}
     {fn : Fn} {p : ValId} (hg : S[g]? = some fn) (hj : fn.inputs[j]? = some p) :
     S.F v g j = fn.prog.logsSys g v (fn.prog.carries p (fn.prog.n + 1)) (fn.prog.nilEdge p) := by
   unfold Sys.F
@@ -355,7 +357,7 @@ theorem Prog.CallsLogging.cons {self : Nat} {summ : Nat → Nat → Bool} {q : B
 
 /-- A run reaches `b` having logged `p`, or handed it to a call that is said to log it, when the
 summary says every path to `b` does. -/
-theorem allPaths_run (hwf : WF P) (hfw : P.Forward) {p : ValId} (hp : P.IsInput p)
+private theorem allPaths_run (hwf : WF P) (hfw : P.Forward) {p : ValId} (hp : P.IsInput p)
     {self : Nat} {summ : Nat → Nat → Bool} :
     ∀ (f : Nat) (b : BlockId) (τ : List BlockId), Trail P (b :: τ) → P.AvoidsNil p (b :: τ) →
       (b :: τ).length ≤ f →
@@ -431,7 +433,7 @@ theorem allPaths_run (hwf : WF P) (hfw : P.Forward) {p : ValId} (hp : P.IsInput 
 
 /-- A run that reaches a return that the summary covers logged the input, or handed it to a call
 that the summary says logs it. -/
-theorem logsSys_paths (hwf : WF P) (hfw : P.Forward) {p : ValId} (hp : P.IsInput p) {self : Nat}
+private theorem logsSys_paths (hwf : WF P) (hfw : P.Forward) {p : ValId} (hp : P.IsInput p) {self : Nat}
     {summ : Nat → Nat → Bool}
     (h : P.logsSys self summ (P.carries p (P.n + 1)) (P.nilEdge p) = true)
     {τ : List BlockId} {r : BlockId} (hτ : Trail P τ) (hnil : P.AvoidsNil p τ)
@@ -469,7 +471,7 @@ def Prog.defOrderB (P : Prog) : Bool :=
       | .callFn _ args (some x) => args.all fun a => decide (P.allDefs.idxOf a < P.allDefs.idxOf x)
       | _ => true
 
-theorem Prog.defOrderB_sound (h : P.defOrderB = true) : P.DefOrder := by
+private theorem Prog.defOrderB_sound (h : P.defOrderB = true) : P.DefOrder := by
   unfold Prog.defOrderB at h
   constructor
   · intro blk hb φ hφ e he
@@ -488,8 +490,7 @@ theorem Prog.defOrderB_sound (h : P.defOrderB = true) : P.DefOrder := by
 
 A run of a function at depth `d` makes calls that nest at most `d` deep. At depth 0 it makes
 none. A call logs the argument it hands over when, on every run of the callee at a lower depth
-that was handed a real error, the callee logged its own input (`LogsDeep`, as for the call of the
-function itself in `MustLog.lean`). -/
+that was handed a real error, the callee logged its own input (`LogsDeep`). -/
 
 /-- The programs the rule covers: each function is well-formed with no cycle of its own, and its
 inputs are calls of its entry block. -/
@@ -611,7 +612,7 @@ theorem Memo.Le.refl (m : Memo) : m.Le m := fun _ _ h => h
 theorem Memo.Le.trans {a b c : Memo} (h1 : a.Le b) (h2 : b.Le c) : a.Le c :=
   fun g l h => h2 g l (h1 g l h)
 
-theorem Memo.getOpt_append_some {m : Memo} {x : Nat × List Bool} {g : Nat} {l : List Bool}
+private theorem Memo.getOpt_append_some {m : Memo} {x : Nat × List Bool} {g : Nat} {l : List Bool}
     (h : m.get? g = some l) : (m ++ [x]).get? g = some l := by
   unfold Memo.get? at h ⊢
   cases hf : m.find? (·.1 == g) with
@@ -620,7 +621,7 @@ theorem Memo.getOpt_append_some {m : Memo} {x : Nat × List Bool} {g : Nat} {l :
     rw [hf] at h
     simp [List.find?_append, hf, h]
 
-theorem Memo.add_le (m : Memo) (g : Nat) (l : List Bool) : m.Le (m.add g l) := by
+private theorem Memo.add_le (m : Memo) (g : Nat) (l : List Bool) : m.Le (m.add g l) := by
   intro g' l' h
   unfold Memo.add
   split
@@ -628,7 +629,7 @@ theorem Memo.add_le (m : Memo) (g : Nat) (l : List Bool) : m.Le (m.add g l) := b
   · exact Memo.getOpt_append_some h
 
 /-- A new entry is the one that was added. -/
-theorem Memo.getOpt_add {m : Memo} {g g' : Nat} {l l' : List Bool}
+private theorem Memo.getOpt_add {m : Memo} {g g' : Nat} {l l' : List Bool}
     (h : (m.add g l).get? g' = some l') : m.get? g' = some l' ∨ (g' = g ∧ l' = l) := by
   unfold Memo.add at h
   split at h
@@ -655,7 +656,7 @@ theorem Memo.getOpt_add {m : Memo} {g g' : Nat} {l l' : List Bool}
       · have hne : (g == g') = false := by simpa using hg
         simp [List.find?, hne] at h
 
-theorem Memo.logs_mono {m m' : Memo} (h : m.Le m') : ViewLe m.logs m'.logs := by
+private theorem Memo.logs_mono {m m' : Memo} (h : m.Le m') : ViewLe m.logs m'.logs := by
   intro g k hk
   unfold Memo.logs at hk ⊢
   cases hg : m.get? g with
@@ -664,7 +665,7 @@ theorem Memo.logs_mono {m m' : Memo} (h : m.Le m') : ViewLe m.logs m'.logs := by
     rw [h g l hg]
     simpa [hg] using hk
 
-theorem Sys.summarize_le (S : Sys) : ∀ (fuel : Nat) (stack : List Nat) (m : Memo) (g : Nat),
+private theorem Sys.summarize_le (S : Sys) : ∀ (fuel : Nat) (stack : List Nat) (m : Memo) (g : Nat),
     m.Le (S.summarize fuel stack m g) := by
   intro fuel
   induction fuel with
@@ -694,7 +695,7 @@ theorem Sys.Post.mono (S : Sys) {m m' : Memo} (hp : S.Post m) (h : m.Le m') :
     ∀ g l j, m.get? g = some l → l[j]? = some true → S.F m'.logs g j = true :=
   fun g l j hg hj => S.F_mono (Memo.logs_mono h) (hp g l j hg hj)
 
-theorem Sys.summarize_post (S : Sys) : ∀ (fuel : Nat) (stack : List Nat) (m : Memo) (g : Nat),
+private theorem Sys.summarize_post (S : Sys) : ∀ (fuel : Nat) (stack : List Nat) (m : Memo) (g : Nat),
     S.Post m → S.Post (S.summarize fuel stack m g) := by
   intro fuel
   induction fuel with
@@ -747,7 +748,7 @@ theorem Sys.analyze_post (S : Sys) (order : List Nat) : S.Post (S.analyze order)
     | cons g t ih => intro m hm; exact ih _ (S.summarize_post _ _ m g hm)
   exact this order [] (by intro g l j h; simp [Memo.get?] at h)
 
-theorem Memo.logs_spec {m : Memo} {g j : Nat} (h : m.logs g j = true) :
+private theorem Memo.logs_spec {m : Memo} {g j : Nat} (h : m.logs g j = true) :
     ∃ l, m.get? g = some l ∧ l[j]? = some true := by
   unfold Memo.logs at h
   cases hg : m.get? g with
@@ -774,7 +775,7 @@ def Prog.isInputB (P : Prog) (p : ValId) : Bool :=
   | some blk => blk.callDsts.contains p
   | none => false
 
-theorem Prog.isInputB_sound (h : P.isInputB p = true) : P.IsInput p := by
+private theorem Prog.isInputB_sound (h : P.isInputB p = true) : P.IsInput p := by
   unfold Prog.isInputB at h
   cases hb : P.block? 0 with
   | none => simp [hb] at h
@@ -819,7 +820,7 @@ theorem Sys.wfB_sound {S : Sys} (h : S.wfB = true) : S.WF := by
 
 Each is the rule of `analyze` with one choice changed, in the view of the summaries that the
 analyzer stored, so that a differential test can count the programs where a rejected rule and the
-analyzer's rule part (the floors), as `MustLog.lean` does for one function. -/
+analyzer's rule part (the floors), and require runs that disprove the rejected one. -/
 
 /-- Without the nil edge of the input (`summaryNilEdge` finding none). -/
 def Sys.noNilLogs (S : Sys) (v : Nat → Nat → Bool) (g j : Nat) : Bool :=
@@ -861,7 +862,7 @@ def Sys.optFixB (S : Sys) : Bool :=
     (List.range ((S[g]?.map fun fn => fn.inputs.length).getD 0)).all fun j =>
       S.opt g j == S.F S.opt g j
 
-theorem Sys.opt_valid (S : Sys) {g j : Nat} (h : S.opt g j = true) :
+private theorem Sys.opt_valid (S : Sys) {g j : Nat} (h : S.opt g j = true) :
     ∃ fn p, S[g]? = some fn ∧ fn.inputs[j]? = some p := by
   unfold Sys.opt at h
   simp only [Bool.and_eq_true] at h
@@ -873,7 +874,7 @@ theorem Sys.opt_valid (S : Sys) {g j : Nat} (h : S.opt g j = true) :
     | none => simp [hg, hj] at h
     | some p => exact ⟨fn, p, rfl, hj⟩
 
-theorem Sys.opt_post (S : Sys) (hfix : S.optFixB = true) :
+private theorem Sys.opt_post (S : Sys) (hfix : S.optFixB = true) :
     ∀ g j, S.opt g j = true → S.F S.opt g j = true := by
   intro g j h
   obtain ⟨fn, p, hg, hj⟩ := S.opt_valid h
@@ -902,139 +903,5 @@ def Fn.wfError (S : Sys) (fn : Fn) : Option String :=
       some "a call hands the wrong number of arguments, or its callee is not in asks"
     else if !fn.prog.defOrderB then some "an operand is not defined before its user"
     else none
-
-/-! ## Worlds
-
-The functions below are the ones the theorems are about, as `MustLog.lean` has `someWorld` and
-`selfWorld`. -/
-
-/-- A helper that logs its input. -/
-def logsF : Fn where
-  prog := { blocks := [ { phis := [], body := [.call 1, .log 1], term := .ret none } ] }
-  inputs := [1]
-  asks := []
-
-/-- A helper that logs by calling the one above:
-
-    func g(p error) { h(p) } -/
-def callsF : Fn where
-  prog := { blocks := [ { phis := [], body := [.call 1, .callFn 0 [1] none], term := .ret none } ] }
-  inputs := [1]
-  asks := [0]
-
-def composeWorld : Sys := [logsF, callsF]
-
-theorem composeWorld_wf : composeWorld.wfB = true := by decide
-
-/-- The state of `composeWorld` that the analyzer stores. -/
-theorem composeWorld_memo : composeWorld.analyzeAll = [(0, [true]), (1, [true])] := by decide
-
-/-- **A call to a helper counts.** `g` has no log call of its own, and its summary says it
-logs `p`, since the helper it calls does. The summary is sound for every run (`analyze_sound`),
-and the run of `g` that has no log call of its own is still said to log: through its call. -/
-theorem compose_logs :
-    composeWorld.wfB = true ∧ composeWorld.analyzeAll.logs 0 0 = true ∧
-    composeWorld.analyzeAll.logs 1 0 = true ∧
-    (∀ d τ, callsF.prog.DoneS d τ → callsF.prog.AvoidsNil 1 τ → composeWorld.LogsDeep d 1 1 τ) ∧
-    (callsF.prog.DoneS 1 [0] ∧ ¬ callsF.prog.Logged [0] 1 ∧ composeWorld.LogsDeep 1 1 1 [0]) := by
-  have hwf := Sys.wfB_sound composeWorld_wf
-  have hsound := fun d τ => composeWorld.analyze_sound hwf (by decide) (List.range composeWorld.length) d 1 0
-    callsF 1 rfl rfl (by decide) τ
-  have hdone : callsF.prog.DoneS 1 [0] :=
-    ⟨Trail.entry, ⟨0, _, none, rfl, rfl, rfl⟩, fun h => absurd h (by decide)⟩
-  have hnil : callsF.prog.AvoidsNil 1 [0] := trivial
-  refine ⟨composeWorld_wf, by decide, by decide, fun d τ hd hn => hsound d τ hd hn,
-    hdone, ?_, hsound 1 [0] hdone hnil⟩
-  rintro ⟨ρ, q, blk, a, hs, hq, hb, hl, -⟩
-  simp only [List.suffix_cons_iff, List.suffix_nil] at hs
-  rcases hs with rfl | rfl <;> simp at hq <;> subst hq <;> simp [callsF, Prog.block?] at hb <;>
-    subst hb <;> simp at hl
-
-/-- Two helpers that call each other, with the log on a base case of the first:
-
-    func f0(p error) { if base() { log(p); return }; f1(p) }
-    func f1(p error) { f0(p) } -/
-def mutualF0 : Fn where
-  prog := { blocks := [
-    { phis := [], body := [.call 1], term := .branch 1 2 },
-    { phis := [], body := [.log 1], term := .ret none },
-    { phis := [], body := [.callFn 1 [1] none], term := .ret none } ] }
-  inputs := [1]
-  asks := [1]
-
-def mutualF1 : Fn where
-  prog := { blocks := [ { phis := [], body := [.call 1, .callFn 0 [1] none], term := .ret none } ] }
-  inputs := [1]
-  asks := [0]
-
-def mutualWorld : Sys := [mutualF0, mutualF1]
-
-theorem mutualWorld_wf : mutualWorld.wfB = true := by decide
-
-/-- The summary that every input of the two helpers is logged. -/
-def mutualOpt (g j : Nat) : Bool := decide (g < 2 ∧ j < 1)
-
-theorem mutualOpt_post : ∀ g j, mutualOpt g j = true → mutualWorld.F mutualOpt g j = true := by
-  intro g j h
-  simp only [mutualOpt, decide_eq_true_eq] at h
-  obtain ⟨hg, hj⟩ := h
-  have : j = 0 := by omega
-  subst this
-  match g, hg with
-  | 0, _ => decide
-  | 1, _ => decide
-
-/-- The run of `f0` that goes to the call, and not to the log, does not log `p`. -/
-theorem mutualF0_unlogged : ¬ mutualF0.prog.Logged [2, 0] 1 := by
-  rintro ⟨ρ, q, blk, a, hs, hq, hb, hl, -⟩
-  simp only [List.suffix_cons_iff, List.suffix_nil] at hs
-  rcases hs with rfl | rfl | rfl <;> simp at hq <;> subst hq <;> simp [mutualF0, Prog.block?] at hb <;>
-    subst hb <;> simp at hl
-
-/-- **Mutual recursion is a miss.** Each helper logs `p` on every run that returns, at any depth
-(`logs_sound` for the summary `mutualOpt`, which the rule accepts), and the run of `f0` that
-takes the call logs it only through `f1`. The analyzer says neither logs. -/
-theorem mutual_miss :
-    mutualWorld.wfB = true ∧ mutualWorld.analyzeAll.logs 0 0 = false ∧
-    mutualWorld.analyzeAll.logs 1 0 = false ∧ mutualWorld.F mutualOpt 0 0 = true ∧
-    mutualWorld.F mutualOpt 1 0 = true ∧
-    (∀ d τ, mutualF0.prog.DoneS d τ → mutualF0.prog.AvoidsNil 1 τ → mutualWorld.LogsDeep d 0 1 τ) ∧
-    (mutualF0.prog.DoneS 1 [2, 0] ∧ ¬ mutualF0.prog.Logged [2, 0] 1) := by
-  have hwf := Sys.wfB_sound mutualWorld_wf
-  refine ⟨mutualWorld_wf, by decide, by decide, by decide, by decide, ?_,
-    ⟨Trail.step Trail.entry (by decide), ⟨2, _, none, rfl, rfl, rfl⟩, fun h => absurd h (by decide)⟩,
-    mutualF0_unlogged⟩
-  intro d τ hd hn
-  exact mutualWorld.logs_sound hwf (by decide) mutualOpt mutualOpt_post d 0 0 mutualF0 1 rfl rfl (by decide)
-    τ hd hn
-
-/-- Two helpers that call each other, where the second logs:
-
-    func f0(p error) { f1(p) }
-    func f1(p error) { log(p); f0(p) } -/
-def orderF0 : Fn where
-  prog := { blocks := [ { phis := [], body := [.call 1, .callFn 1 [1] none], term := .ret none } ] }
-  inputs := [1]
-  asks := [1]
-
-def orderF1 : Fn where
-  prog := { blocks := [ { phis := [], body := [.call 1, .log 1, .callFn 0 [1] none], term := .ret none } ] }
-  inputs := [1]
-  asks := [0]
-
-def orderWorld : Sys := [orderF0, orderF1]
-
-theorem orderWorld_wf : orderWorld.wfB = true := by decide
-
-/-- **What the analyzer stores depends on the order of the functions.** When `f0` is met first,
-it asks for `f1`, which reads `f0`'s summary while it is being built, and says `f1` logs (it logs
-on its own). Then `f0` reads that. When `f1` is met first, it asks for `f0`, which reads `f1`'s
-summary while it is being built, and stores that `f0` logs nothing. Both are sound
-(`analyze_sound`); the second is the miss. -/
-theorem order_matters :
-    orderWorld.wfB = true ∧ (orderWorld.analyze [0, 1]).logs 0 0 = true ∧
-    (orderWorld.analyze [1, 0]).logs 0 0 = false ∧
-    (orderWorld.analyze [0, 1]).logs 1 0 = true ∧ (orderWorld.analyze [1, 0]).logs 1 0 = true := by
-  refine ⟨orderWorld_wf, ?_, ?_, ?_, ?_⟩ <;> decide
 
 end ErrLogReturn

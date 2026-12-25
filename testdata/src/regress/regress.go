@@ -2469,6 +2469,45 @@ func swapStored(more func() bool) error {
 	return p.err
 }
 
+// ===== A merge logged before the return of one of its edges =====
+
+// The shape of memos' store/attachment.go: the logged error is the shared one
+// or a new one, and the shared one is returned. Nothing says that the shared
+// one was logged.
+func mergeLoggedSharedReturned(more, fails func() bool) error {
+	shared := do()
+	for more() {
+		err := shared
+		if fails() {
+			err = do()
+		}
+		log.Println(err)
+	}
+	return shared
+}
+
+// ===== A helper that logs what a call returns (#62) =====
+
+func pickOne(a, b error, first bool) error { // want pickOne:`^carries p0→r0, carries p1→r0$`
+	if first {
+		return a
+	}
+	return b
+}
+
+// logPicked logs one of its inputs, and its summary says that it logs both.
+func logPicked(a, b error, first bool) { // want logPicked:`^logs p0, logs p1$`
+	log.Println(pickOne(a, b, first))
+}
+
+// A false report: a run where first holds does not log other. The summary reads
+// what the call returns by the inputs that it may return.
+func logPickedCaller(first bool) error {
+	err, other := do(), do()
+	logPicked(err, other, first) // want `error is logged by logPicked and also returned`
+	return other
+}
+
 // ===== A branch the loop condition rules out (#70) =====
 
 // The loop runs only while i < 3, so the log never runs.

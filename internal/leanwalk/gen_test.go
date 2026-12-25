@@ -293,8 +293,7 @@ func (g *genGen) genFuncOnce() genFunc {
 	return f
 }
 
-// genIdentity is the shape of the former phi_identity spec (`identity_misses` in proof/ErrLogReturn/Phi.lean): a φ-node of a shared
-// error and a new one, one of them logged, and one of them returned.
+// genIdentity is the shape of the former phi_identity spec: a φ-node of a shared error and a new one, one of them logged, and one of them returned.
 //
 //	err := shared
 //	if c() { err = mk() }
@@ -326,12 +325,18 @@ func (g *genGen) genIdentity() []genStmt {
 //	for c() { v = mk(); if c() { sink(v) } else { return v } }
 //	                                                     logs in one iteration, returns in the next
 //	for c() { v = mk(); sink(v); if c() { return v } }   logs and returns in one
+//	for c() { w = v; v = mk(); sink(v) }; return w       returns the error before the one it logs
 func (g *genGen) genLoopMotif() []genStmt {
 	v, w := g.genVarIdx(), g.genVarIdx()
 	call := genStmt{kind: genCall, dst: v}
 	log := genStmt{kind: genLog, src: v}
 	ret := genStmt{kind: genRetVar, src: v}
 	var body []genStmt
+	if v != w && g.genPick(30) {
+		body = []genStmt{{kind: genCopy, dst: w, src: v}, call, log}
+		return []genStmt{{kind: genLoop, bottom: g.genPick(35), count: g.genMaybeCount(), arms: [][]genStmt{body}},
+			{kind: genRetVar, src: w}}
+	}
 	switch g.r.IntN(4) {
 	case 0:
 		body = []genStmt{call}
@@ -452,8 +457,8 @@ func (g *genGen) genResultMotif() []genStmt {
 
 // genCallMotif is a call of a helper of the cluster, itself or another, and a return. A base
 // case that logs and returns may come before the call. A call of itself is the recursion the
-// summary leaves out (`recursive_miss`), and of another that calls it back, the mutual
-// recursion (`mutual_miss`).
+// summary leaves out, and of another that calls it back, the mutual
+// recursion.
 //
 //	if c() { sink(p0); return nil }
 //	f3(p0, v1)

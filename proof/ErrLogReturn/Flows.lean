@@ -18,10 +18,8 @@ caller at that place. That is what `flows` is about, so this file gives a call r
   that read one another's `flows` until it stops changing, from a table where nothing flows, and
   so reaches the same least table that the rule keeps.
 
-Two worlds state rules that are not that one:
+One world shows that a hypothesis is needed:
 
-* `inPlace_miss` (#65): the rule that fills `flows` while a call back into the same function reads
-  it, which the analyzer had, stores a table that need not be closed, and misses a flow.
 * `pick_unsound` (#62): the rule for `logs` reads a logged call result through `flows`, a may-flow
   inside a must rule, and says a helper logs an input that a run does not log. `carriesSoundB`
   fails there, which is why `logs_sound` assumes it.
@@ -71,7 +69,7 @@ def Sys.RealFlowD (S : Sys) : Nat → Nat → Nat → Prop
 
 /-- A value that a run says holds the input `p` is one the rule says may: with as much fuel as
 its place in `allDefs`, since each step goes to an earlier definition. -/
-theorem flowsFrom_of_valR (hord : P.DefOrder) {t : Nat → Nat → Bool} {rf : Nat → Nat → Prop}
+private theorem flowsFrom_of_valR (hord : P.DefOrder) {t : Nat → Nat → Bool} {rf : Nat → Nat → Prop}
     (hrf : ∀ h k, rf h k → t h k = true) {res : ValId → Option Nat} {p : ValId} :
     ∀ {τ : List BlockId} {x : ValId} {id : Ident}, P.ValR rf res τ x id → id = (p, 0) →
       ∀ n, P.allDefs.idxOf x < n → P.flowsFrom t p n x = true := by
@@ -158,7 +156,7 @@ theorem Sys.flows_sound (S : Sys) (hord : ∀ (g : Nat) (fn : Fn), S[g]? = some 
   | zero => exact step _ (fun _ _ h => h.elim)
   | succ d ih => exact step _ ih
 
-theorem Sys.flowsAll_closed (S : Sys) (hfix : S.flowsFixB = true) :
+private theorem Sys.flowsAll_closed (S : Sys) (hfix : S.flowsFixB = true) :
     ∀ g j, S.G S.flowsAll g j = true → S.flowsAll g j = true := by
   intro g j h
   have hv : ∃ fn p, S[g]? = some fn ∧ fn.inputs[j]? = some p := by
@@ -180,109 +178,6 @@ theorem Sys.flowsAll_closed (S : Sys) (hfix : S.flowsFixB = true) :
 theorem Sys.flowsAll_sound (S : Sys) (hwf : S.WF) (hfix : S.flowsFixB = true) :
     ∀ d g k, S.RealFlowD d g k → S.flowsAll g k = true :=
   S.flows_sound hwf.order S.flowsAll (S.flowsAll_closed hfix)
-
-/-! ## The table filled in place (#65)
-
-`checker.summary` once stored the entry of a function before it filled it in, and filled `flows`
-one return at a time, in block order, with `s.flows[i] |= ...`, once. A return that calls back
-into the function read the entry as it stood. `flowsInPlace` is that rule, for a function whose
-only calls of the system are calls of itself, reading the other functions from `t`. The analyzer
-now repeats the returns until the table stops changing (`summaryFlows`), which stores `flowsAll`. -/
-
-/-- The in-place rule for `flows` of `g`: each return in block order adds what it may hand back,
-with a call of `g` itself read from the row as it stands. -/
-def Sys.flowsInPlace (S : Sys) (t : Nat → Nat → Bool) (g : Nat) : List Bool :=
-  match S[g]? with
-  | none => []
-  | some fn =>
-    fn.prog.returnBlocks.foldl (fun row r =>
-      match fn.prog.returns [r] with
-      | none => row
-      | some w =>
-        let v := fun h k => if h == g then row.getD k false else t h k
-        (List.range fn.inputs.length).map fun j =>
-          row.getD j false ||
-            (fn.inputs[j]?).any fun p => fn.prog.flowsFrom v p (fn.prog.allDefs.length + 1) w)
-      (fn.inputs.map fun _ => false)
-
-/-- The helper of #65, with the call of itself first in block order:
-
-    func f(a, b error) error {
-        if c() { return f(b, a) }
-        return b
-    } -/
-def inPlaceF : Fn where
-  prog := { blocks := [
-    { phis := [], body := [.call 1, .call 2], term := .branch 1 2 },
-    { phis := [], body := [.callFn 0 [2, 1] (some 3)], term := .ret (some 3) },
-    { phis := [], body := [], term := .ret (some 2) } ] }
-  inputs := [1, 2]
-  asks := [0]
-
-/-- The same helper with its returns in the other order:
-
-    func g(a, b error) error {
-        if c() { return b }
-        return g(b, a)
-    } -/
-def inPlaceLateF : Fn where
-  prog := { blocks := [
-    { phis := [], body := [.call 1, .call 2], term := .branch 1 2 },
-    { phis := [], body := [], term := .ret (some 2) },
-    { phis := [], body := [.callFn 0 [2, 1] (some 3)], term := .ret (some 3) } ] }
-  inputs := [1, 2]
-  asks := [0]
-
-def inPlaceWorld : Sys := [inPlaceF]
-
-def inPlaceLateWorld : Sys := [inPlaceLateF]
-
-theorem inPlaceWorld_wf : inPlaceWorld.wfB = true := by decide
-
-theorem inPlaceLateWorld_wf : inPlaceLateWorld.wfB = true := by decide
-
-/-- The run of `f` that returns `b`, with no call. -/
-theorem inPlace_flows_b : inPlaceWorld.RealFlowD 0 0 1 :=
-  ⟨inPlaceF, 2, [2, 0], 2, fun _ => none, rfl, rfl, Trail.step Trail.entry (by decide), rfl,
-    .skip (blk := { phis := [], body := [], term := .ret (some 2) }) rfl (by decide) rfl
-      (.fresh (blk := { phis := [], body := [.call 1, .call 2], term := .branch 1 2 }) rfl
-        (by decide) rfl)⟩
-
-/-- The run of `f` that calls itself, where the call returns its input `b`, which is `a`. -/
-theorem inPlace_flows_a : inPlaceWorld.RealFlowD 1 0 0 := by
-  refine ⟨inPlaceF, 1, [1, 0], 3, fun x => if x == 3 then some 1 else none, rfl, rfl,
-    Trail.step Trail.entry (by decide), rfl, ?_⟩
-  refine .result (blk := { phis := [], body := [.callFn 0 [2, 1] (some 3)], term := .ret (some 3) })
-    (h := 0) (args := [2, 1]) (k := 1) (a := 1) rfl (by simp) rfl inPlace_flows_b rfl ?_
-  exact .skip (blk := { phis := [], body := [.callFn 0 [2, 1] (some 3)], term := .ret (some 3) })
-    rfl (by decide) rfl
-    (.fresh (blk := { phis := [], body := [.call 1, .call 2], term := .branch 1 2 }) rfl
-      (by decide) rfl)
-
-/-- **Filling `flows` in place misses a flow of a call back into the function (#65).** Both inputs
-of `f` flow to its result, on runs of depth 0 and 1. The in-place rule says only `b` does: the
-return that calls `f` comes first, and reads an entry that is still empty. That table is not one
-the rule keeps, so `flows_sound` does not apply to it, and the flow it leaves out is real. With the
-returns in the other order, it has both, so what it misses depends on block order. The table that
-the analyzer stores, `flowsAll`, is closed (`flowsFixB`), so `flowsAll_sound` applies to it, and it
-has both flows in either order: a caller that logs the result of `f(x, y)` and returns `x` is
-reported. -/
-theorem inPlace_miss :
-    inPlaceWorld.wfB = true ∧ inPlaceWorld.RealFlowD 1 0 0 ∧ inPlaceWorld.RealFlowD 0 0 1 ∧
-    inPlaceWorld.flowsInPlace (fun _ _ => false) 0 = [false, true] ∧
-    inPlaceWorld.G (Table.get [[false, true]]) 0 0 = true ∧
-    inPlaceLateWorld.flowsInPlace (fun _ _ => false) 0 = [true, true] ∧
-    inPlaceWorld.flowsFixB = true ∧
-    inPlaceWorld.flowsAll 0 0 = true ∧ inPlaceWorld.flowsAll 0 1 = true ∧
-    inPlaceLateWorld.flowsFixB = true ∧
-    inPlaceLateWorld.flowsAll 0 0 = true ∧ inPlaceLateWorld.flowsAll 0 1 = true := by
-  refine ⟨inPlaceWorld_wf, inPlace_flows_a, inPlace_flows_b, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;>
-    decide
-
-/-- **The table the analyzer stores holds both flows of `f` (#65).** `flowsAll_sound` applied to
-`f`: every input that a run of `f` returns, at any call depth, is in `flowsAll`. -/
-theorem inPlace_stored_sound : ∀ d k, inPlaceWorld.RealFlowD d 0 k → inPlaceWorld.flowsAll 0 k = true :=
-  fun d => inPlaceWorld.flowsAll_sound (Sys.wfB_sound inPlaceWorld_wf) (by decide) d 0
 
 /-! ## A logged call result (#62) -/
 
@@ -310,13 +205,13 @@ def logPickF : Fn where
 
 def pickWorld : Sys := [pickF, logPickF]
 
-theorem pickWorld_wf : pickWorld.wfB = true := by decide
+private theorem pickWorld_wf : pickWorld.wfB = true := by decide
 
 /-- What `pick` returned, on the run of `logPick` below: its input `a`. -/
 def pickRes (x : ValId) : Option Nat := if x == 3 then some 0 else none
 
 /-- The run of `pick` that returns `a`. -/
-theorem pick_flows_a : pickWorld.RealFlowD 0 0 0 :=
+private theorem pick_flows_a : pickWorld.RealFlowD 0 0 0 :=
   ⟨pickF, 1, [1, 0], 1, fun _ => none, rfl, rfl, Trail.step Trail.entry (by decide), rfl,
     .skip (blk := { phis := [], body := [], term := .ret (some 1) }) rfl (by decide) rfl
       (.fresh (blk := { phis := [], body := [.call 1, .call 2], term := .branch 1 2 }) rfl
@@ -326,7 +221,7 @@ def logPickBlock : Block :=
   { phis := [], body := [.call 1, .call 2, .callFn 0 [1, 2] (some 3), .log 3], term := .ret none }
 
 /-- On that run the value `logPick` logs is `a`, and never `b`. -/
-theorem logPick_value {id : Ident}
+private theorem logPick_value {id : Ident}
     (h : logPickF.prog.ValR (pickWorld.RealFlowD 0) pickRes [0] 3 id) : id = (1, 0) := by
   cases h with
   | fresh hb hc hres => simp [pickRes] at hres

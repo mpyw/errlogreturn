@@ -69,7 +69,7 @@ theorem find_phi_dst {blk : Block} {x : ValId} {φ : Phi}
     (hf : blk.phis.find? (·.dst == x) = some φ) : φ ∈ blk.phis ∧ φ.dst = x :=
   ⟨List.mem_of_find?_eq_some hf, by simpa using List.find?_some hf⟩
 
-theorem find_phi_none {blk : Block} {x : ValId}
+private theorem find_phi_none {blk : Block} {x : ValId}
     (hf : blk.phis.find? (·.dst == x) = none) : ∀ φ ∈ blk.phis, φ.dst ≠ x := by
   intro φ hφ hd
   have := List.find?_eq_none.mp hf φ hφ
@@ -77,7 +77,7 @@ theorem find_phi_none {blk : Block} {x : ValId}
 
 /-! ## Deciding well-formedness -/
 
-theorem defBlock_spec {x : ValId} {q : BlockId} (h : P.defBlock x = some q) :
+private theorem defBlock_spec {x : ValId} {q : BlockId} (h : P.defBlock x = some q) :
     ∃ blk, P.block? q = some blk ∧ x ∈ blk.defs := by
   unfold Prog.defBlock at h
   have hm := List.mem_of_find?_eq_some h
@@ -87,7 +87,7 @@ theorem defBlock_spec {x : ValId} {q : BlockId} (h : P.defBlock x = some q) :
   rw [hb] at hs
   exact ⟨blk, hb, by simpa using hs⟩
 
-theorem definedAt_spec {x : ValId} {t : BlockId} (h : P.definedAt x t = true) :
+private theorem definedAt_spec {x : ValId} {t : BlockId} (h : P.definedAt x t = true) :
     ∃ q blk, P.block? q = some blk ∧ x ∈ blk.defs ∧ P.Dom q t := by
   unfold Prog.definedAt at h
   cases hd : P.defBlock x with
@@ -184,7 +184,7 @@ theorem wfB_sound (h : P.wfB = true) : WF P := by
 /-! ## Every use holds a value -/
 
 /-- A value that a block of the run defines holds an error on the run. -/
-theorem WF.val_ne_none (hwf : WF P) : ∀ {τ : List BlockId}, Trail P τ →
+private theorem WF.val_ne_none (hwf : WF P) : ∀ {τ : List BlockId}, Trail P τ →
     ∀ q blk x, P.block? q = some blk → x ∈ blk.defs → q ∈ τ → P.val τ x ≠ none := by
   intro τ hτ
   induction hτ with

@@ -41,13 +41,13 @@ var floorMins = map[string]int{
 	"programs with a loop":            1100,
 	"reports of a log call in a loop": 480,
 	// A report whose walk goes round a back edge, and one whose log and
-	// return are in one iteration of a loop (`doubleWorld_reported`).
+	// return are in one iteration of a loop.
 	"reports through a back edge":                              220,
 	"reports of a log call in a loop, not through a back edge": 260,
 	// A counted loop, a report of a log call in one, and the exits the loop-exit
 	// rule leaves out: a log call whose walk skips an exit, one that is reported
 	// though the rule dropped an exit, one that is reported with none dropped,
-	// and one that stays silent because of it (`retry_reports`).
+	// and one that stays silent because of it.
 	"programs with a counted loop":                              700,
 	"reports of a log call in a counted loop":                   250,
 	"log calls whose walk leaves out a loop exit":               360,
@@ -55,15 +55,14 @@ var floorMins = map[string]int{
 	"reports of a log call in a counted loop, no exit left out": 100,
 	"silences of the loop-exit rule":                            60,
 	// A log call that a rule comparing SSA values alone would report
-	// (`naive_unsound`), and the analyzer does not: the walk enters again a
-	// block that defines what was logged, and the next iteration's error is
-	// a new one (`loopWorld_silent`).
+	// and the analyzer does not: the walk enters again a block that defines
+	// what was logged, and the next iteration's error is a new one.
 	"silences of the fresh-value rule": 80,
 	// A loop that swaps two errors, prev, cur = cur, mk(), and a log call that
 	// the rule that read an edge by reference would report and the analyzer
-	// does not (`swap_unsound`, #60).
+	// does not (#60).
 	"programs with a φ-node that reads a φ-node of its own cycle": 130,
-	"silences of the rule that reads an edge by reference":        1,
+	"silences of the rule that reads an edge by reference":        50,
 }
 
 // floorMaxs are the most programs of a run of leanDefaultPrograms that the

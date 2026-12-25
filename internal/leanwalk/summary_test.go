@@ -32,15 +32,14 @@ type summaryRules struct {
 	NoNil bool `json:"noNil"`
 	// NonNil is the rule that takes the side where the input is not nil for the nil edge.
 	NonNil bool `json:"nonNil"`
-	// May is the rule that counts a log on some path (`may_unsound`).
+	// May is the rule that counts a log on some path.
 	May bool `json:"may"`
-	// MergeAny is the rule that counts a merge one edge of which carries the input
-	// (`merge_any_edge_unsound`).
+	// MergeAny is the rule that counts a merge one edge of which carries the input.
 	MergeAny bool `json:"mergeAny"`
 	// Opt is the rule that assumes the summary it builds, for a call of the function itself
-	// and for a call that comes back to it (`recursive_miss`, `mutual_miss`).
+	// and for a call that comes back to it.
 	Opt bool `json:"opt"`
-	// Reversed is Must when the helpers are met in the other order (`order_matters`).
+	// Reversed is Must when the helpers are met in the other order.
 	Reversed bool `json:"reversed"`
 	// NoCalls is the rule that reads nothing from a call of a helper.
 	NoCalls bool `json:"noCalls"`
@@ -314,28 +313,25 @@ var summaryFloorMins = map[string]int{
 	// A helper with a second error parameter that is logged, and one that is not.
 	"second parameters logged":     80,
 	"second parameters not logged": 200,
-	// The nil edge counts: a helper that logs only because an edge is the nil edge of the input
-	// (`nil_edge_counts`).
+	// The nil edge counts: a helper that logs only because an edge is the nil edge of the input.
 	"logs that rest on a nil edge": 90,
-	// The rule that takes the other side for the nil edge says logged, and the summary says not
-	// (`nil_side_unsound`).
+	// The rule that takes the other side for the nil edge says logged, and the summary says not.
 	"logs that the wrong nil side adds": 25,
-	// The may rule and the rule of one edge of a merge say logged, and the summary says not
-	// (`may_unsound`, `merge_any_edge_unsound`).
+	// The may rule and the rule of one edge of a merge say logged, and the summary says not.
 	"logs that the may rule adds":                    200,
 	"logs that the rule of one edge of a merge adds": 20,
 	// A helper that calls itself, and the log that only the call would give: the recursive
-	// helper that the summary leaves silent (`recursive_miss`).
+	// helper that the summary leaves silent.
 	"helpers that call themselves":                           500,
 	"logs of a recursive helper that the summary leaves out": 40,
 	// A helper that calls another helper, and a log that only the call gives: the summary is
-	// built from the summary of a callee (`compose_logs`).
+	// built from the summary of a callee.
 	"helpers that call another helper":                                700,
 	"logs that only a call gives":                                     60,
 	"inputs where the callee's first input would give another answer": 10,
 	// Mutual recursion: the helpers of a cycle of two or more, the log that only the
-	// mutual recursion would give and the summary leaves out (`mutual_miss`), and the clusters
-	// whose summary depends on the order the helpers are met in (`order_matters`).
+	// mutual recursion would give and the summary leaves out, and the clusters
+	// whose summary depends on the order the helpers are met in.
 	"helpers in a cycle of two or more":                               300,
 	"logs of a mutually recursive helper that the summary leaves out": 20,
 	"clusters whose summary depends on the order":                     20,
@@ -560,6 +556,17 @@ func summaryRefutes(h *summaryHelper, r oracleReport, carriesSound bool, floors 
 			floors["inputs the summary logs that a run does not, where a logged call result is read by may-flow (#62)"]++
 		case every:
 			floors["inputs every run logs that the summary leaves out"]++
+		default:
+			// Some run does not log the input, so a rule that says logged is wrong on it.
+			if rules.May {
+				floors["false logs of the may rule"]++
+			}
+			if rules.MergeAny {
+				floors["false logs of the rule of one edge of a merge"]++
+			}
+			if rules.NonNil {
+				floors["false logs of the wrong nil side"]++
+			}
 		}
 	}
 	for k, fl := range h.flows {
@@ -579,9 +586,14 @@ func summaryRefutes(h *summaryHelper, r oracleReport, carriesSound bool, floors 
 // summaryDefaultPrograms must have.
 var summaryOracleMins = map[string]int{
 	// A must claim that runs back, and a log every run makes that the summary leaves out, as it
-	// does for a recursive helper (`recursive_miss`).
+	// does for a recursive helper.
 	"inputs the summary logs and every run logs":        300,
 	"inputs every run logs that the summary leaves out": 50,
+	// Inputs that a rejected rule says are logged, and that some run does not log: the false claims
+	// each rule was rejected for.
+	"false logs of the may rule":                    420,
+	"false logs of the rule of one edge of a merge": 50,
+	"false logs of the wrong nil side":              230,
 	// A may claim that a run backs, and one that no run does.
 	"inputs a run returns that may reach the result":      240,
 	"inputs that may reach the result and no run returns": 110,

@@ -41,7 +41,7 @@ def Prog.closedB (P : Prog) (q : Option BlockId) (R : List BlockId) : Bool :=
 def Prog.closure (P : Prog) (s : BlockId) (q : Option BlockId) : Option (List BlockId) :=
   if P.closedB q (P.reachSet s q) then some (P.reachSet s q) else none
 
-theorem iterR_sub (q : Option BlockId) : ∀ (k : Nat) (R : List BlockId) {t : BlockId},
+private theorem iterR_sub (q : Option BlockId) : ∀ (k : Nat) (R : List BlockId) {t : BlockId},
     t ∈ R → t ∈ P.iterR q k R := by
   intro k
   induction k with
@@ -50,7 +50,7 @@ theorem iterR_sub (q : Option BlockId) : ∀ (k : Nat) (R : List BlockId) {t : B
     intro R t h
     exact ih _ (by unfold Prog.stepR; exact List.mem_append_left _ h)
 
-theorem iterR_reach (q : Option BlockId) (s : BlockId) :
+private theorem iterR_reach (q : Option BlockId) (s : BlockId) :
     ∀ (k : Nat) (R : List BlockId), (∀ x ∈ R, Reach P q s x) →
       ∀ x ∈ P.iterR q k R, Reach P q s x := by
   intro k
@@ -80,7 +80,7 @@ theorem reachSet_reach (s : BlockId) (q : Option BlockId) :
     subst hy
     exact Reach.refl (by simpa using h)
 
-theorem reach_mem_closed (q : Option BlockId) {R : List BlockId} (hc : P.closedB q R = true)
+private theorem reach_mem_closed (q : Option BlockId) {R : List BlockId} (hc : P.closedB q R = true)
     {s : BlockId} (hs : s ∈ R) : ∀ {t : BlockId}, Reach P q s t → t ∈ R := by
   intro t h
   induction h with
@@ -106,7 +106,7 @@ theorem Trail.last {τ : List BlockId} (h : Trail P τ) : τ.getLast? = some 0 :
     | nil => simpa using ih
     | cons q τ => simpa [List.getLast?_cons] using ih
 
-theorem Trail.zero_mem {τ : List BlockId} (h : Trail P τ) : 0 ∈ τ :=
+private theorem Trail.zero_mem {τ : List BlockId} (h : Trail P τ) : 0 ∈ τ :=
   List.mem_of_getLast? h.last
 
 /-- `q` dominates `t`, decided: `t` is `q`, or every path to it passes `q`, because no path

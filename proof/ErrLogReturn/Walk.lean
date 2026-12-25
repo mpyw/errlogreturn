@@ -120,7 +120,7 @@ def Prog.reportIn (P : Prog) (fresh : Bool) (ws : List (List BlockId)) (b i : Na
 
 /-- The report of the log call at index `i` of block `b`, which logs `v`: the first
 walk that reaches a return handing `v` back. With `exits` unset, the walk takes every exit
-of a loop, which is the rule `loop_exit_naive` rejected. -/
+of a loop, which is a rejected rule. -/
 def Prog.reportWith (P : Prog) (fresh exits : Bool) (b i : Nat) (v : ValId) : Option Report :=
   P.reportIn fresh (P.walksIn (if exits then P.exits b else []) b P.n []) b i v
 
@@ -192,8 +192,8 @@ def Prog.withinBudget (P : Prog) (budget : Nat) : Bool :=
 def Prog.withinBudgetB (P : Prog) (budget : Nat) : Bool :=
   P.sites.all fun (b, _, _) => P.countWalks (P.exits b) b budget P.n [] 0 ≤ budget
 
-/-- The same for the walks that take every exit, which the rule that `loop_exit_naive`
-rejected walks. They are at least as many, so a program whose walks the analyzer takes can
+/-- The same for the walks that take every exit, which the rule that takes every
+exit of a loop walks. They are at least as many, so a program whose walks the analyzer takes can
 have more of them than a model run is willing to list. -/
 def Prog.withinBudgetAll (P : Prog) (budget : Nat) : Bool :=
   P.sites.all fun (b, _, _) => P.countWalks [] b budget P.n [] 0 ≤ budget
@@ -235,7 +235,7 @@ def Prog.expandReports (P : Prog) : List (BlockId × Nat) :=
 /-! The second rule read the operand of a resolved φ-node under the resolutions of the whole walk,
 not of the walk up to the block. A φ-node that reads a φ-node of a block the walk entered later,
 as the φ-nodes of a loop that swap two variables do, then took that block's new operand
-(`swap_unsound`, #60). -/
+(#60). -/
 
 /-- The rule that read each operand by reference: `Prog.resolved`, read at the whole trail. -/
 def Prog.resolvedRef (P : Prog) (τ : List BlockId) (x : ValId) : Option (ValId × List BlockId) :=
@@ -284,5 +284,42 @@ are listed one by one, so the bound keeps the list short: a log call whose runs 
 be missing from it. -/
 def Prog.genuine (P : Prog) : List (BlockId × Nat) :=
   (P.sites.filter fun (b, _, v) => P.genuineB (min (P.n + 1) 14) b v).map fun (b, i, _) => (b, i)
+
+/-! ## The rule only adds silence -/
+
+private theorem walksIn_mono {P : Prog} (ex : List (BlockId × BlockId)) (b : BlockId) :
+    ∀ (n : Nat) (steps w : List BlockId), w ∈ P.walksIn ex b n steps →
+      w ∈ P.walksIn [] b n steps := by
+  intro n
+  induction n with
+  | zero => intro steps w h; simpa [Prog.walksIn] using h
+  | succ n ih =>
+    intro steps w h
+    unfold Prog.walksIn at h ⊢
+    rw [List.mem_cons] at h ⊢
+    rcases h with h | h
+    · exact Or.inl h
+    · right
+      rw [List.mem_flatMap] at h ⊢
+      obtain ⟨s, hs, hm⟩ := h
+      refine ⟨s, ?_, ?_⟩
+      · simp only [Prog.walkSuccs, List.mem_filter] at hs ⊢
+        exact ⟨hs.1, by simp⟩
+      · by_cases hc : (s == b || steps.contains s) = true
+        · simp only [hc, ↓reduceIte, List.not_mem_nil] at hm
+        · simp only [hc, Bool.false_eq_true, ↓reduceIte] at hm ⊢
+          exact ih _ _ hm
+
+/-- **The loop-exit rule never adds a report.** A log call that the analyzer reports, with the
+exits the rule leaves out, is reported by the walk that takes every exit. So the rule can only
+make the analyzer silent, and `sound` holds for the walks it keeps. -/
+theorem exits_only_silence (P : Prog) (b i : Nat) (v : ValId)
+    (h : (P.reportWith true true b i v).isSome = true) :
+    (P.reportWith true false b i v).isSome = true := by
+  unfold Prog.reportWith Prog.reportIn at h ⊢
+  simp only [Bool.false_eq_true, ↓reduceIte] at h ⊢
+  rw [List.findSome?_isSome_iff] at h ⊢
+  obtain ⟨w, hw, hh⟩ := h
+  exact ⟨w, walksIn_mono _ _ _ _ _ hw, hh⟩
 
 end ErrLogReturn
