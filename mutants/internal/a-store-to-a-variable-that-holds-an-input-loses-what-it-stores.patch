@@ -8,6 +8,7 @@ they do not (testdata/src/aliaswrites). An interface stored in a local struct wr
 Check: go test -count=1 -run '^TestAnalyzer$' .
 
 diff --git a/internal/summary.go b/internal/summary.go
+index b8e79e82a15c..f6f470272a5f 100644
 --- a/internal/summary.go
 +++ b/internal/summary.go
 @@ -357,7 +357,7 @@

@@ -7,6 +7,7 @@ model (Flows.lean, flows_sound): a result reaches what a flowing argument reache
 Check: go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
 
 diff --git a/internal/leanwalk/extract_test.go b/internal/leanwalk/extract_test.go
+index 01c47cc6e32c..554296e44ab0 100644
 --- a/internal/leanwalk/extract_test.go
 +++ b/internal/leanwalk/extract_test.go
 @@ -237,7 +237,7 @@

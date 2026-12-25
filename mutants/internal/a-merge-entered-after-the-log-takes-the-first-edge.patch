@@ -5,6 +5,7 @@ The walk resolves the φ-nodes of a block it enters to the edge it came in on (c
 Check: env ELR_LEAN_PROGRAMS=1000 go test -tags leanmodel -count=1 -timeout 20m -run TestAnalyzerAgreesWithLean ./internal/leanwalk
 
 diff --git a/internal/check.go b/internal/check.go
+index 01879981f747..df64f6b5c6c3 100644
 --- a/internal/check.go
 +++ b/internal/check.go
 @@ -491,7 +491,7 @@

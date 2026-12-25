@@ -6,6 +6,7 @@ to all of its edges.
 Check: env ELR_LEAN_PROGRAMS=1000 go test -tags leanmodel -count=1 -timeout 20m -run TestAnalyzerAgreesWithLean ./internal/leanwalk
 
 diff --git a/internal/walker.go b/internal/walker.go
+index 81677051e873..2b017ec2af66 100644
 --- a/internal/walker.go
 +++ b/internal/walker.go
 @@ -286,7 +286,7 @@

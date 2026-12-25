@@ -4,9 +4,10 @@ The proofs state the writes rule (writes_sound). A port that loses a pointer sto
 that holds an input fails them before the differential test runs.
 
 Check: cd proof && lake build
-Build: cd proof && lake build ErrLogReturn.Writes
+Expect: error: ErrLogReturn/Writes\.lean:\d+:\d+: (unsolved goals|Tactic )
 
 diff --git a/proof/ErrLogReturn/Writes.lean b/proof/ErrLogReturn/Writes.lean
+index 268d3b8a3e1f..4b897fbaed73 100644
 --- a/proof/ErrLogReturn/Writes.lean
 +++ b/proof/ErrLogReturn/Writes.lean
 @@ -216,7 +216,7 @@

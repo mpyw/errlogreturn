@@ -4,9 +4,10 @@ The proofs state the writes rule (writes_sound). A port that follows no φ-node 
 the differential test runs.
 
 Check: cd proof && lake build
-Build: cd proof && lake build ErrLogReturn.Writes
+Expect: error: ErrLogReturn/Writes\.lean:\d+:\d+: No goals to be solved
 
 diff --git a/proof/ErrLogReturn/Writes.lean b/proof/ErrLogReturn/Writes.lean
+index 268d3b8a3e1f..407925c9227e 100644
 --- a/proof/ErrLogReturn/Writes.lean
 +++ b/proof/ErrLogReturn/Writes.lean
 @@ -164,7 +164,7 @@

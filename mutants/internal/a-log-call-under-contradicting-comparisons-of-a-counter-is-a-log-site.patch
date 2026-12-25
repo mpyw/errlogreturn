@@ -6,6 +6,7 @@ reported (checkConditions, Prog.dead, #70).
 Check: go test -count=1 -run '^TestAnalyzer$' .
 
 diff --git a/internal/check.go b/internal/check.go
+index 01879981f747..b707051806f6 100644
 --- a/internal/check.go
 +++ b/internal/check.go
 @@ -1238,7 +1238,7 @@

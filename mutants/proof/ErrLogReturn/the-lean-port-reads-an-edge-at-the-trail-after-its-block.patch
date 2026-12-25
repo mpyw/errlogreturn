@@ -8,6 +8,7 @@ Check: cd proof && lake build
 Build: cd proof && lake build ErrLogReturn.Walk
 
 diff --git a/proof/ErrLogReturn/Walk.lean b/proof/ErrLogReturn/Walk.lean
+index 5e1682aad450..ff0cd08f8e21 100644
 --- a/proof/ErrLogReturn/Walk.lean
 +++ b/proof/ErrLogReturn/Walk.lean
 @@ -41,7 +41,7 @@

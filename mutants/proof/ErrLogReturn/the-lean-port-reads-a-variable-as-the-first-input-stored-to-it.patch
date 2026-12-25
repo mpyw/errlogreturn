@@ -4,9 +4,10 @@ The proofs state the writes rule (writes_sound). A port that reads a variable as
 stored to it fails them before the differential test runs.
 
 Check: cd proof && lake build
-Build: cd proof && lake build ErrLogReturn.Writes
+Expect: error: ErrLogReturn/Writes\.lean:\d+:\d+: (unsolved goals|Tactic )
 
 diff --git a/proof/ErrLogReturn/Writes.lean b/proof/ErrLogReturn/Writes.lean
+index 268d3b8a3e1f..1338da94673e 100644
 --- a/proof/ErrLogReturn/Writes.lean
 +++ b/proof/ErrLogReturn/Writes.lean
 @@ -132,7 +132,7 @@

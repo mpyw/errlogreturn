@@ -6,6 +6,7 @@ follow it (loop.Exits, TestRetryLoopMatchesRuns).
 Check: env ELR_LEAN_PROGRAMS=1000 go test -tags leanmodel -count=1 -timeout 20m -run TestAnalyzerAgreesWithLean ./internal/leanwalk
 
 diff --git a/internal/loop/loop.go b/internal/loop/loop.go
+index 748a1553559c..d065c43a4303 100644
 --- a/internal/loop/loop.go
 +++ b/internal/loop/loop.go
 @@ -44,7 +44,7 @@

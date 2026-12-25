@@ -6,6 +6,7 @@ the last value of the counter wrong.
 Check: env ELR_LEAN_PROGRAMS=1000 go test -tags leanmodel -count=1 -timeout 20m -run TestAnalyzerAgreesWithLean ./internal/leanwalk
 
 diff --git a/proof/ErrLogReturn/Loop.lean b/proof/ErrLogReturn/Loop.lean
+index 1d079eb6f734..b06132154fa5 100644
 --- a/proof/ErrLogReturn/Loop.lean
 +++ b/proof/ErrLogReturn/Loop.lean
 @@ -187,7 +187,7 @@

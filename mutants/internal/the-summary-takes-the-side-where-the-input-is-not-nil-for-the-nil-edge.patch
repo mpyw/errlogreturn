@@ -7,6 +7,7 @@ to the model (Sys.lean): the nil edge counts only on the nil side.
 Check: go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
 
 diff --git a/internal/summary.go b/internal/summary.go
+index b8e79e82a15c..2462dbbb0f1d 100644
 --- a/internal/summary.go
 +++ b/internal/summary.go
 @@ -607,9 +607,9 @@

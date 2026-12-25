@@ -7,6 +7,7 @@ sees a bug in it.
 Check: go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
 
 diff --git a/proof/Main.lean b/proof/Main.lean
+index 0f07d5ca5fec..aa676c90fa2b 100644
 --- a/proof/Main.lean
 +++ b/proof/Main.lean
 @@ -192,7 +192,7 @@

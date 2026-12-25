@@ -6,6 +6,7 @@ input (#68).
 Check: go test -count=1 -run TestAnalyzer .
 
 diff --git a/internal/callee.go b/internal/callee.go
+index 9fefa32c6b5d..b19b30c81144 100644
 --- a/internal/callee.go
 +++ b/internal/callee.go
 @@ -147,7 +147,7 @@

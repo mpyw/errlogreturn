@@ -6,6 +6,7 @@ follow it (loop.Exits, TestRetryLoopMatchesRuns).
 Check: go test -tags leanmodel -count=1 -run TestRetryLoopMatchesRuns ./internal/leanwalk
 
 diff --git a/internal/loop/loop.go b/internal/loop/loop.go
+index 748a1553559c..ccea965d1c47 100644
 --- a/internal/loop/loop.go
 +++ b/internal/loop/loop.go
 @@ -444,8 +444,8 @@

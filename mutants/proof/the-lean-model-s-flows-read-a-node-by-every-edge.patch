@@ -8,6 +8,7 @@ text Main.lean prints, so only the differential test sees a bug in it.
 Check: go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
 
 diff --git a/proof/Main.lean b/proof/Main.lean
+index 0f07d5ca5fec..28b13da3f5ef 100644
 --- a/proof/Main.lean
 +++ b/proof/Main.lean
 @@ -205,7 +205,7 @@

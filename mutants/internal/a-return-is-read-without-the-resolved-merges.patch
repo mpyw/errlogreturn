@@ -5,6 +5,7 @@ The return is read through the merges the walk resolved.
 Check: env ELR_LEAN_PROGRAMS=1000 go test -tags leanmodel -count=1 -timeout 20m -run TestAnalyzerAgreesWithLean ./internal/leanwalk
 
 diff --git a/internal/check.go b/internal/check.go
+index 01879981f747..c3f735bbd6fe 100644
 --- a/internal/check.go
 +++ b/internal/check.go
 @@ -1260,7 +1260,7 @@

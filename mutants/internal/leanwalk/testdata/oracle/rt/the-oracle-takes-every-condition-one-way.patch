@@ -9,6 +9,7 @@ Check: env ELR_LEAN_PROGRAMS=1000 go test -tags leanmodel -count=1 -timeout 20m 
 Build: go build -o /dev/null ./internal/leanwalk/testdata/oracle/rt
 
 diff --git a/internal/leanwalk/testdata/oracle/rt/rt.go b/internal/leanwalk/testdata/oracle/rt/rt.go
+index 2eb5f5ac80bc..61f8fedac06e 100644
 --- a/internal/leanwalk/testdata/oracle/rt/rt.go
 +++ b/internal/leanwalk/testdata/oracle/rt/rt.go
 @@ -98,7 +98,7 @@

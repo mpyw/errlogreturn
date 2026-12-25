@@ -6,6 +6,7 @@ trying.
 Check: env ELR_LEAN_PROGRAMS=1000 go test -tags leanmodel -count=1 -timeout 20m -run TestAnalyzerAgreesWithLean ./internal/leanwalk
 
 diff --git a/internal/leanwalk/gen_test.go b/internal/leanwalk/gen_test.go
+index 41cd6c3e2f10..72e76f1f5bf9 100644
 --- a/internal/leanwalk/gen_test.go
 +++ b/internal/leanwalk/gen_test.go
 @@ -278,7 +278,7 @@

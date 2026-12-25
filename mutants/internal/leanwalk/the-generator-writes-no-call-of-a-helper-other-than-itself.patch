@@ -6,6 +6,7 @@ trying.
 Check: go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
 
 diff --git a/internal/leanwalk/gen_test.go b/internal/leanwalk/gen_test.go
+index 41cd6c3e2f10..480295eba65a 100644
 --- a/internal/leanwalk/gen_test.go
 +++ b/internal/leanwalk/gen_test.go
 @@ -411,7 +411,7 @@

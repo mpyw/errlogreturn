@@ -9,6 +9,7 @@ it.
 Check: go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
 
 diff --git a/proof/Main.lean b/proof/Main.lean
+index 0f07d5ca5fec..5433cfccefad 100644
 --- a/proof/Main.lean
 +++ b/proof/Main.lean
 @@ -210,7 +210,7 @@

@@ -7,6 +7,7 @@ its callee writes below its arguments.
 Check: go test -tags leanmodel -count=1 -run TestWritesAgreesWithLean ./internal/leanwalk
 
 diff --git a/internal/summary.go b/internal/summary.go
+index b8e79e82a15c..30a80ba8bd72 100644
 --- a/internal/summary.go
 +++ b/internal/summary.go
 @@ -350,7 +350,7 @@

@@ -6,6 +6,7 @@ floors count what it prints, and the test holds each return and each log call to
 Check: env ELR_LEAN_PROGRAMS=1000 go test -tags leanmodel -count=1 -timeout 20m -run TestAnalyzerAgreesWithLean ./internal/leanwalk
 
 diff --git a/proof/Main.lean b/proof/Main.lean
+index 0f07d5ca5fec..f4f875c7b6c1 100644
 --- a/proof/Main.lean
 +++ b/proof/Main.lean
 @@ -137,7 +137,7 @@

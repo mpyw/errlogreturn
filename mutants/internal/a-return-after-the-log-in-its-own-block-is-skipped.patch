@@ -3,6 +3,7 @@ a return after the log in its own block is skipped
 Check: env ELR_LEAN_PROGRAMS=1000 go test -tags leanmodel -count=1 -timeout 20m -run TestAnalyzerAgreesWithLean ./internal/leanwalk
 
 diff --git a/internal/check.go b/internal/check.go
+index 01879981f747..5f2da16f3cda 100644
 --- a/internal/check.go
 +++ b/internal/check.go
 @@ -242,7 +242,7 @@

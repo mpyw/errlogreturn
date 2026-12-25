@@ -7,6 +7,7 @@ round a loop, prev, cur = cur, mk(), takes the new cur for the old (#60).
 Check: go test -count=1 -run '^TestAnalyzer$' .
 
 diff --git a/internal/walker.go b/internal/walker.go
+index 81677051e873..650baa61fbb9 100644
 --- a/internal/walker.go
 +++ b/internal/walker.go
 @@ -621,7 +621,6 @@

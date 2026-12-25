@@ -8,6 +8,7 @@ nothing.
 Check: env ELR_LEAN_PROGRAMS=1000 go test -tags leanmodel -count=1 -timeout 20m -run TestAnalyzerAgreesWithLean ./internal/leanwalk
 
 diff --git a/internal/leanwalk/oracle_test.go b/internal/leanwalk/oracle_test.go
+index be0990d4e4e7..7a0e13cfcb9b 100644
 --- a/internal/leanwalk/oracle_test.go
 +++ b/internal/leanwalk/oracle_test.go
 @@ -254,7 +254,7 @@

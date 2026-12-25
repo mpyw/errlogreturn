@@ -5,6 +5,7 @@ A block entered again for another state of what was logged is not skipped (check
 Check: env ELR_LEAN_PROGRAMS=1000 go test -tags leanmodel -count=1 -timeout 20m -run TestAnalyzerAgreesWithLean ./internal/leanwalk
 
 diff --git a/internal/check.go b/internal/check.go
+index 01879981f747..90e6876b4516 100644
 --- a/internal/check.go
 +++ b/internal/check.go
 @@ -1121,7 +1121,7 @@

@@ -6,6 +6,7 @@ slice, does not.
 Check: go test -count=1 -run TestAnalyzer .
 
 diff --git a/internal/callee.go b/internal/callee.go
+index 9fefa32c6b5d..ced68c78b789 100644
 --- a/internal/callee.go
 +++ b/internal/callee.go
 @@ -147,7 +147,7 @@

@@ -6,6 +6,7 @@ reads them again until they stop changing (summaryFlows, #65).
 Check: go test -count=1 -run '^TestAnalyzer$' .
 
 diff --git a/internal/summary.go b/internal/summary.go
+index b8e79e82a15c..69fe2b844b75 100644
 --- a/internal/summary.go
 +++ b/internal/summary.go
 @@ -151,7 +151,7 @@

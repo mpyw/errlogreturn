@@ -9,6 +9,7 @@ Check: go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./interna
 Build: go build -o /dev/null ./internal/leanwalk/testdata/oracle/rt
 
 diff --git a/internal/leanwalk/testdata/oracle/rt/rt.go b/internal/leanwalk/testdata/oracle/rt/rt.go
+index 2eb5f5ac80bc..172753bbf4cd 100644
 --- a/internal/leanwalk/testdata/oracle/rt/rt.go
 +++ b/internal/leanwalk/testdata/oracle/rt/rt.go
 @@ -114,7 +114,11 @@

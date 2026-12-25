@@ -7,6 +7,7 @@ so only the differential test sees a bug in it.
 Check: env ELR_LEAN_PROGRAMS=1000 go test -tags leanmodel -count=1 -timeout 20m -run TestAnalyzerAgreesWithLean ./internal/leanwalk
 
 diff --git a/proof/Main.lean b/proof/Main.lean
+index 0f07d5ca5fec..da9a5bbd4a75 100644
 --- a/proof/Main.lean
 +++ b/proof/Main.lean
 @@ -162,7 +162,7 @@

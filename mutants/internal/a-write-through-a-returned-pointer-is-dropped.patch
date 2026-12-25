@@ -6,6 +6,7 @@ input (#68).
 Check: go test -count=1 -run TestAnalyzer .
 
 diff --git a/internal/summary.go b/internal/summary.go
+index b8e79e82a15c..e94b21995048 100644
 --- a/internal/summary.go
 +++ b/internal/summary.go
 @@ -315,7 +315,7 @@

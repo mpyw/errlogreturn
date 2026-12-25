@@ -4,9 +4,10 @@ The proofs state the writes rule (writes_sound). A port that proves the rule wit
 stored in a local struct fails them before the differential test runs.
 
 Check: cd proof && lake build
-Build: cd proof && lake build ErrLogReturn.Writes
+Expect: error: ErrLogReturn/Writes\.lean:\d+:\d+: (unsolved goals|Tactic )
 
 diff --git a/proof/ErrLogReturn/Writes.lean b/proof/ErrLogReturn/Writes.lean
+index 268d3b8a3e1f..2f2b2c8575ef 100644
 --- a/proof/ErrLogReturn/Writes.lean
 +++ b/proof/ErrLogReturn/Writes.lean
 @@ -400,7 +400,7 @@

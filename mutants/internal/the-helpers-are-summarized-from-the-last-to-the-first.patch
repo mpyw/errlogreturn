@@ -6,6 +6,7 @@ being summarized.
 Check: go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
 
 diff --git a/internal/run.go b/internal/run.go
+index 2f3792914320..10f4d5ddb0d7 100644
 --- a/internal/run.go
 +++ b/internal/run.go
 @@ -60,7 +60,7 @@

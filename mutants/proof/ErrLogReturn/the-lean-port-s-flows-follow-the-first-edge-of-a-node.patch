@@ -7,6 +7,7 @@ Check: cd proof && lake build
 Build: cd proof && lake build ErrLogReturn.Sys
 
 diff --git a/proof/ErrLogReturn/Sys.lean b/proof/ErrLogReturn/Sys.lean
+index 529f63a58829..f613f170910b 100644
 --- a/proof/ErrLogReturn/Sys.lean
 +++ b/proof/ErrLogReturn/Sys.lean
 @@ -97,7 +97,7 @@

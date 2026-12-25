@@ -5,6 +5,7 @@ A φ-node writes each input its edges reach (#68, testdata/src/wprobe).
 Check: go test -count=1 -run '^TestAnalyzer$' .
 
 diff --git a/internal/summary.go b/internal/summary.go
+index b8e79e82a15c..3af060b60f83 100644
 --- a/internal/summary.go
 +++ b/internal/summary.go
 @@ -309,7 +309,7 @@

@@ -4,9 +4,10 @@ The proofs state the writes rule (writes_sound). A port that drops a lost pointe
 before the differential test runs.
 
 Check: cd proof && lake build
-Build: cd proof && lake build ErrLogReturn.Writes
+Expect: error: ErrLogReturn/Writes\.lean:\d+:\d+: (unsolved goals|Tactic )
 
 diff --git a/proof/ErrLogReturn/Writes.lean b/proof/ErrLogReturn/Writes.lean
+index 268d3b8a3e1f..96c4e6c5b86b 100644
 --- a/proof/ErrLogReturn/Writes.lean
 +++ b/proof/ErrLogReturn/Writes.lean
 @@ -218,7 +218,7 @@

@@ -7,6 +7,7 @@ writer being summarized writes nothing below an interface (iface_miss, #68).
 Check: go test -tags leanmodel -count=1 -run TestWritesAgreesWithLean ./internal/leanwalk
 
 diff --git a/internal/summary.go b/internal/summary.go
+index b8e79e82a15c..23d6b8b8cd8d 100644
 --- a/internal/summary.go
 +++ b/internal/summary.go
 @@ -87,7 +87,7 @@
