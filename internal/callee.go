@@ -89,6 +89,12 @@ func (c *checker) calleeWrites(cc *ssa.CallCommon) []store.Written {
 			if len(cl.inputs) > 0 {
 				return []store.Written{{Val: cl.inputs[0]}}
 			}
+		case "append":
+			var out []store.Written
+			for _, s := range calleeResliced(cl.inputs[0], nil) {
+				out = append(out, store.Written{Val: s, Path: []int{store.Elem}})
+			}
+			return out
 		}
 		return nil
 	}
@@ -126,6 +132,43 @@ func (c *checker) calleeWrites(cc *ssa.CallCommon) []store.Written {
 		out = append(out, store.Written{Val: in})
 	}
 	return out
+}
+
+// calleeResliced lists the slice expressions with an upper bound that v, the
+// slice an append grows, comes from: s[:0] in append(s[:0], x), and in a loop
+// that appends to out := s[:0]. Elements of s past the bound are overwritten.
+// An append to a slice that was not cut writes past its length, which nothing
+// that holds the slice reads.
+func calleeResliced(v ssa.Value, seen []ssa.Value) []ssa.Value {
+	switch x := v.(type) {
+	case *ssa.Slice:
+		// make with a constant capacity is a slice of a new array.
+		if a, ok := x.X.(*ssa.Alloc); ok && a.Comment == "makeslice" {
+			return nil
+		}
+		// s[:n:n] has no room, so the append copies.
+		if x.High != nil && x.Max != x.High {
+			return []ssa.Value{x}
+		}
+		return calleeResliced(x.X, seen)
+	case *ssa.ChangeType:
+		return calleeResliced(x.X, seen)
+	case *ssa.Call:
+		if b, ok := x.Call.Value.(*ssa.Builtin); ok && b.Name() == "append" {
+			return calleeResliced(x.Call.Args[0], seen)
+		}
+	case *ssa.Phi:
+		if slices.Contains(seen, v) {
+			return nil
+		}
+		seen = append(seen[:len(seen):len(seen)], v)
+		var out []ssa.Value
+		for _, e := range x.Edges {
+			out = append(out, calleeResliced(e, seen)...)
+		}
+		return out
+	}
+	return nil
 }
 
 // calleeClosureWrites lists what a closure may write through the variables it

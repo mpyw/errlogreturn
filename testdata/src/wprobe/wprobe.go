@@ -2,9 +2,9 @@
 // through a shape that summaryWrites must list, so the caller that logs the
 // error stored there, hands the memory over, and returns it is silent. A write
 // through a call back into a function being summarized that hands it an
-// interface, through a variable stored one input and then another, through an
-// interface stored in a local struct, through a pointer a call returns, and
-// through append are still missed, and their callers are still reported.
+// interface, through a variable stored one input and then another, and through
+// an interface stored in a local struct are still missed, and their callers are
+// still reported.
 package wprobe
 
 import (
@@ -127,24 +127,117 @@ func swapCaller() error {
 }
 
 // accessor result.
-func inner(p *T) *T { return p } // want inner:`^carries p0→r0$`
-func accW(p *T)     { inner(p).err = nil }
+func inner(p *T) *T { return p }           // want inner:`^carries p0→r0$`
+func accW(p *T)     { inner(p).err = nil } // want accW:`^writes p0\.0$`
 
 func accCaller() error {
 	var t T
 	t.err = do()
-	log.Println(t.err) // want `error is logged here`
+	log.Println(t.err)
 	accW(&t)
 	return t.err
 }
 
+// accessor of a loaded pointer, in a tuple, on one of two returns.
+func nextOf(p *T) (*T, bool) { // want nextOf:`^carries p0\.1→r0$`
+	if c() {
+		return nil, false
+	}
+	return p.next, true
+}
+
+func accNextW(p *T) { // want accNextW:`^writes p0\.1\.\*\.0$`
+	n, _ := nextOf(p)
+	n.err = nil
+}
+
+func accNextCaller() error {
+	var t T
+	t.next = &T{err: do()}
+	log.Println(t.next.err)
+	accNextW(&t)
+	return t.next.err
+}
+
+func accNextOwnCaller() error {
+	var t T
+	t.err = do()
+	log.Println(t.err) // want `error is logged here`
+	accNextW(&t)
+	return t.err
+}
+
+// a returned pointer handed on to a function that writes through it.
+func accPassW(p *T) { directW(inner(p)) } // want accPassW:`^writes p0\.0$`
+
+func accPassCaller() error {
+	var t T
+	t.err = do()
+	log.Println(t.err)
+	accPassW(&t)
+	return t.err
+}
+
 // append over a slice.
-func appW(s []error) { _ = append(s[:0], nil) }
+func appW(s []error) { _ = append(s[:0], nil) } // want appW:`^writes p0\.\[\]$`
 
 func appCaller() error {
 	errs := []error{do()}
-	log.Println(errs[0]) // want `error is logged here`
+	log.Println(errs[0])
 	appW(errs)
+	return errs[0]
+}
+
+// append over a slice of another type.
+type appList []error
+
+func appListW(s []error) { _ = append(appList(s[:0]), nil) } // want appListW:`^writes p0\.\[\]$`
+
+func appListCaller() error {
+	errs := []error{do()}
+	log.Println(errs[0])
+	appListW(errs)
+	return errs[0]
+}
+
+// append in the function that logs.
+func appLocal() error {
+	errs := []error{do()}
+	log.Println(errs[0])
+	_ = append(errs[:0], nil)
+	return errs[0]
+}
+
+// append in a loop over the slice it filters.
+func appFilterW(s []error) { // want appFilterW:`^writes p0\.\[\]$`
+	out := s[:0]
+	for _, e := range s {
+		if c() {
+			out = append(out, e)
+		}
+	}
+}
+
+func appFilterCaller() error {
+	errs := []error{do(), do()}
+	log.Println(errs[0])
+	appFilterW(errs)
+	return errs[0]
+}
+
+// append to a slice with no room, or that was not cut, writes no element that
+// the caller holds.
+func appCopyW(s []error) {
+	n := len(s)
+	_ = append(s[:n:n], nil)
+	_ = append(s[1:], nil)
+	_ = append(make([]error, 1, 4), nil)
+}
+
+func appCopyCaller() error {
+	errs := []error{do()}
+	log.Println(errs[0]) // want `error is logged here`
+	appCopyW(errs)
 	return errs[0]
 }
 

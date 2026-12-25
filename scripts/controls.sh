@@ -493,6 +493,20 @@ control "the Lean port's flows follow the first edge of a φ-node" proof/ErrLogR
     's/φ\.dst == x && φ\.edges\.any fun e => P\.flowsFrom v p n e\.2/φ.dst == x \&\& (φ.edges.take 1).any fun e => P.flowsFrom v p n e.2/' \
     bash -c 'cd proof && lake build'
 
+# A write through a pointer a call returns, and an append to a slice cut short (#68).
+control "a write through a returned pointer is dropped" internal/summary.go \
+    's/if call, idx, ok := summaryCallResult\(root\); ok \{/if call, idx, ok := summaryCallResult(root); ok \&\& idx < 0 {/' \
+    go test -count=1 -run TestAnalyzer .
+control "an append to a cut slice writes nothing" internal/callee.go \
+    's/if x\.High != nil && x\.Max != x\.High \{/if false {/' \
+    go test -count=1 -run TestAnalyzer .
+control "an append to a slice with no room writes its elements" internal/callee.go \
+    's/if x\.High != nil && x\.Max != x\.High \{/if x.High != nil {/' \
+    go test -count=1 -run TestAnalyzer .
+control "an append to a made slice writes its elements" internal/callee.go \
+    's/a\.Comment == "makeslice"/a.Comment == ""/' \
+    go test -count=1 -run TestAnalyzer .
+
 # A writer's summary lists the paths below each input that it may write (summaryWrites).
 # TestWritesAgreesWithLean holds that to the model (Writes.lean, stored_sound): a store rooted
 # at an input, at a variable that holds it, or at a φ-node, a call, a pointer stored in memory,
