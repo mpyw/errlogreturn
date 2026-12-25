@@ -188,6 +188,18 @@ func appCaller() error {
 	return errs[0]
 }
 
+// append over a slice of another type.
+type appList []error
+
+func appListW(s []error) { _ = append(appList(s[:0]), nil) } // want appListW:`^writes p0\.\[\]$`
+
+func appListCaller() error {
+	errs := []error{do()}
+	log.Println(errs[0])
+	appListW(errs)
+	return errs[0]
+}
+
 // append in the function that logs.
 func appLocal() error {
 	errs := []error{do()}
