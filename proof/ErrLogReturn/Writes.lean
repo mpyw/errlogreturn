@@ -27,7 +27,8 @@ path that a run writes. This file gives the memory a meaning and proves that:
 
 Not in the model: a pointer that a call returns, `append`, maps, channels, closures, and a value
 that the function stores in memory it did not allocate and loads back, which the model reads by its
-access path. The analyzer misses a write through the first two as well (#68).
+access path. The analyzer follows a pointer that a function of the package returns, and an `append` to a slice
+cut short (#68). It misses a write through any other returned pointer.
 
 One world states a rule that #68 replaced, a write that the old rule left out of the stored
 summary, so a caller was reported for an error that the call overwrote: a write through a φ-node of

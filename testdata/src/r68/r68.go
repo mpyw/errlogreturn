@@ -134,7 +134,7 @@ func callerReuse() error {
 // Getter returns a field pointer, not p.
 func child(p *T) *T { return p.parent } // want child:`^carries p0\.1→r0$`
 
-func resetChild(p *T) { child(p).err = nil }
+func resetChild(p *T) { child(p).err = nil } // want resetChild:`^writes p0\.1\.\*\.0$`
 
 func callerChild() error {
 	t := &T{err: mk(), parent: &T{}}

@@ -287,13 +287,17 @@ func (c *checker) summaryWrites(fn *ssa.Function, ins []ssa.Value) [][][]int {
 				}
 			case *ssa.Phi:
 				locals = append(locals, in)
+			case *ssa.Call:
+				locals = append(locals, in)
+			case *ssa.Extract:
+				locals = append(locals, in)
 			}
 		}
 	}
 	// add adds the path below root to the input root names: the input
-	// itself, each input a φ-node's edges reach, or the input a variable is
-	// a copy of, where the path loads it. seen holds the φ-nodes being
-	// followed, so a cycle of them ends.
+	// itself, each input a φ-node's edges reach or a call returns, or the
+	// input a variable is a copy of, where the path loads it. seen holds the
+	// φ-nodes being followed, so a cycle of them ends.
 	var add func(root ssa.Value, path []int, seen []ssa.Value)
 	add = func(root ssa.Value, path []int, seen []ssa.Value) {
 		if i, ok := pos[root]; ok {
@@ -308,6 +312,14 @@ func (c *checker) summaryWrites(fn *ssa.Function, ins []ssa.Value) [][][]int {
 			for _, e := range phi.Edges {
 				r, base := store.Locate(typeutil.Unbox(e))
 				add(r, store.Join(base, path), seen)
+			}
+			return
+		}
+		if call, idx, ok := summaryCallResult(root); ok {
+			for _, w := range summaryPointsTo(call, idx) {
+				if r, base := store.LocateArg(w.Val); r != nil {
+					add(r, slices.Concat(base, w.Path, path), seen)
+				}
 			}
 			return
 		}
@@ -365,6 +377,44 @@ func (c *checker) summaryWrites(fn *ssa.Function, ins []ssa.Value) [][][]int {
 					lose(in.X)
 				}
 			}
+		}
+	}
+	return out
+}
+
+// summaryCallResult reports the call that v is a result of, and which result.
+func summaryCallResult(v ssa.Value) (*ssa.Call, int, bool) {
+	switch v := v.(type) {
+	case *ssa.Call:
+		return v, 0, true
+	case *ssa.Extract:
+		call, ok := v.Tuple.(*ssa.Call)
+		return call, v.Index, ok
+	}
+	return nil, 0, false
+}
+
+// summaryPointsTo lists where result idx of a call may point: the inputs that
+// the callee returns itself, or a pointer it loads below one, by path. It is
+// narrower than calleeFlows, which also names an input that a new value is
+// made from: a write through a clone of *p does not write p (#68).
+//
+// It reads the body, so it lists nothing for a function of another package.
+func summaryPointsTo(call *ssa.Call, idx int) []store.Written {
+	cl := resolveCallee(call.Common())
+	if cl.fn == nil {
+		return nil
+	}
+	ins := summaryInputs(cl.fn)
+	var out []store.Written
+	for _, b := range cl.fn.Blocks {
+		ret, ok := b.Instrs[len(b.Instrs)-1].(*ssa.Return)
+		if !ok {
+			continue
+		}
+		root, path := store.LocateArg(ret.Results[idx])
+		if i := slices.Index(ins, root); root != nil && i >= 0 && i < len(cl.inputs) {
+			out = append(out, store.Written{Val: cl.inputs[i], Path: path})
 		}
 	}
 	return out
