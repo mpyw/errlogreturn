@@ -401,20 +401,20 @@ func summaryCallResult(v ssa.Value) (*ssa.Call, int, bool) {
 //
 // It reads the body, so it lists nothing for a function of another package.
 func summaryPointsTo(call *ssa.Call, idx int) []store.Written {
-	cl := resolveCallee(call.Common())
-	if cl.fn == nil {
+	fn := call.Call.StaticCallee()
+	if fn == nil {
 		return nil
 	}
-	ins := summaryInputs(cl.fn)
+	ins, args := summaryInputs(fn), resolveCallee(call.Common()).inputs
 	var out []store.Written
-	for _, b := range cl.fn.Blocks {
+	for _, b := range fn.Blocks {
 		ret, ok := b.Instrs[len(b.Instrs)-1].(*ssa.Return)
 		if !ok {
 			continue
 		}
 		root, path := store.LocateArg(ret.Results[idx])
-		if i := slices.Index(ins, root); root != nil && i >= 0 && i < len(cl.inputs) {
-			out = append(out, store.Written{Val: cl.inputs[i], Path: path})
+		if i := slices.Index(ins, root); root != nil && i >= 0 && i < len(args) {
+			out = append(out, store.Written{Val: args[i], Path: path})
 		}
 	}
 	return out
