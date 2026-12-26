@@ -1,0 +1,19 @@
+the Lean model's writes leave out the scan
+
+The proofs hold for any text Main.lean prints, so only the differential test sees a bug in it.
+
+Check: go test -tags leanmodel -count=1 -run TestWritesAgreesWithLean ./internal/leanwalk
+
+diff --git a/proof/Main.lean b/proof/Main.lean
+index 0f07d5ca5fec..c28deac64b4b 100644
+--- a/proof/Main.lean
++++ b/proof/Main.lean
+@@ -272,7 +272,7 @@
+             ("aliasOk", toJson F.aliasOkB),
+             ("ifaceOk", toJson F.ifaceOkB),
+             ("sound", toJson F.soundB),
+-            ("writes", toJson ((List.range F.inputs.length).map fun k => S.stored g k)),
++            ("writes", toJson ((List.range F.inputs.length).map fun k => (F.rootedPart k ++ F.aliasPart k).foldl addPath [])),
+             ("kinds", toJson ((List.range F.inputs.length).map fun k =>
+               -- A path the rule adds reading either entry a callee may have had when it was
+               -- read: complete, or being summarized. With no empty path among them, a table

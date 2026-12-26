@@ -1,0 +1,29 @@
+env:
+  # The tests that ask the Lean model fail when this is unset, and do not skip.
+  ELR_LEAN_MODEL: $MUTPATCH_ROOT/proof/.lake/build/bin/elrmodel
+
+checks:
+  # The analyzer against the Lean model, which is built with the bug first. A
+  # bug in the model must build, so that the test catches it, not lake.
+  #
+  # The mutants of the walk run 1000 programs (ELR_LEAN_PROGRAMS), not the 4000
+  # of the Proof job. The first 1000 are the same programs, and the model alone
+  # takes minutes on 4000, which several mutants at once push past the timeout of
+  # go test. A bug can make the model slower: with no loops it takes 1.7 times as
+  # long. So these run with the 20 minute timeout of the Proof job, not the
+  # default 10 minutes, and mutpatch needs a --timeout above that.
+  - match: go test -tags leanmodel .*\./internal/leanwalk$
+    packages: [./internal/leanwalk]
+    tags: leanmodel
+    files: [proof]
+    copy: [proof/.lake]
+    build: cd proof && lake build elrmodel
+
+  # The proofs. No build goes first, since the bug makes the build fail.
+  - match: cd proof && lake build$
+    files: [proof]
+    copy: [proof/.lake]
+
+  # The fixtures in testdata.
+  - match: ^go test .* \.$
+    packages: [.]

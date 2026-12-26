@@ -1,0 +1,21 @@
+a call result reaches no input
+
+A helper's summary says which inputs may reach its result (flows), and a call result is read
+through the callee's flows (walker.call, calleeFlows). TestSummaryAgreesWithLean holds that to the
+model (Flows.lean, flows_sound): a result reaches what a flowing argument reaches.
+
+Check: go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+
+diff --git a/internal/walker.go b/internal/walker.go
+index 81677051e873..2d20b19c9a95 100644
+--- a/internal/walker.go
++++ b/internal/walker.go
+@@ -514,7 +514,7 @@
+ 		return
+ 	}
+ 	whole, fields := w.c.calleeFlows(call, idx)
+-	for _, in := range whole {
++	for _, in := range whole[:0] {
+ 		w.value(in, call)
+ 	}
+ 	// A result made from memory below an argument reads that memory, as

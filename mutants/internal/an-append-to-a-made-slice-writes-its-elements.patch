@@ -1,0 +1,20 @@
+an append to a made slice writes its elements
+
+An append to a slice cut short writes the input (#68). One to a slice with no room, or to a made
+slice, does not.
+
+Check: go test -count=1 -run TestAnalyzer .
+
+diff --git a/internal/callee.go b/internal/callee.go
+index 9fefa32c6b5d..1bec11e3da93 100644
+--- a/internal/callee.go
++++ b/internal/callee.go
+@@ -143,7 +143,7 @@
+ 	switch x := v.(type) {
+ 	case *ssa.Slice:
+ 		// make with a constant capacity is a slice of a new array.
+-		if a, ok := x.X.(*ssa.Alloc); ok && a.Comment == "makeslice" {
++		if a, ok := x.X.(*ssa.Alloc); ok && a.Comment == "" {
+ 			return nil
+ 		}
+ 		// s[:n:n] has no room, so the append copies.

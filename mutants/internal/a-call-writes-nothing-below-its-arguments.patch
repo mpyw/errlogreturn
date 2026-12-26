@@ -1,0 +1,21 @@
+a call writes nothing below its arguments
+
+A writer's summary lists the paths below each input that it may write (summaryWrites).
+TestWritesAgreesWithLean holds that to the model (Writes.lean, stored_sound): a call writes what
+its callee writes below its arguments.
+
+Check: go test -tags leanmodel -count=1 -run TestWritesAgreesWithLean ./internal/leanwalk
+
+diff --git a/internal/summary.go b/internal/summary.go
+index b8e79e82a15c..30a80ba8bd72 100644
+--- a/internal/summary.go
++++ b/internal/summary.go
+@@ -350,7 +350,7 @@
+ 		for _, in := range b.Instrs {
+ 			switch in := in.(type) {
+ 			case ssa.CallInstruction:
+-				for _, w := range c.calleeWrites(in.Common()) {
++				for _, w := range c.calleeWrites(in.Common())[:0] {
+ 					hit(w.Val, w.Path)
+ 				}
+ 			case *ssa.Store:

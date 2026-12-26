@@ -1,0 +1,20 @@
+a call back into a function whose flows are being found reads them once
+
+flows is the least table the rule keeps: a call back into a function whose flows are being found
+reads them again until they stop changing (summaryFlows, #65).
+
+Check: go test -count=1 -run '^TestAnalyzer$' .
+
+diff --git a/internal/summary.go b/internal/summary.go
+index b8e79e82a15c..69fe2b844b75 100644
+--- a/internal/summary.go
++++ b/internal/summary.go
+@@ -151,7 +151,7 @@
+ 	c.flowsStack = append(c.flowsStack, fr)
+ 	c.summaryReturns(fn)
+ 	// A root passes over its whole cluster until a pass changes nothing.
+-	for changed := true; fr.low == d && changed; {
++	for changed := false; fr.low == d && changed; {
+ 		changed = c.summaryReturns(fn)
+ 		for _, m := range fr.members {
+ 			changed = c.summaryReturns(m) || changed

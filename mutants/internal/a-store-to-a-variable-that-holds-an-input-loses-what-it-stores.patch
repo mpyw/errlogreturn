@@ -1,0 +1,22 @@
+a store to a variable that holds an input loses what it stores
+
+A variable stored one input and then another is the last alone, and a store to a variable that
+holds an input loses nothing, so a reassigned variable and a cursor that only reads write nothing
+they do not (testdata/src/aliaswrites). An interface stored in a local struct writes nothing
+(ifaceStore_miss), so a helper that overwrites it before the write lists no write of the input.
+
+Check: go test -count=1 -run '^TestAnalyzer$' .
+
+diff --git a/internal/summary.go b/internal/summary.go
+index b8e79e82a15c..f6f470272a5f 100644
+--- a/internal/summary.go
++++ b/internal/summary.go
+@@ -357,7 +357,7 @@
+ 				// A store to a local variable that holds an input, as a
+ 				// cursor that steps from it does, is read through alias,
+ 				// and loses nothing.
+-				if _, a := alias[in.Addr]; !a {
++				if _, a := alias[in.Addr]; true || !a {
+ 					lose(in.Val)
+ 				}
+ 			case *ssa.MakeClosure:

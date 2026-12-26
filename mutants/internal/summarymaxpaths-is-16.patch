@@ -1,0 +1,21 @@
+summaryMaxPaths is 16
+
+A writer's summary lists the paths below each input that it may write (summaryWrites).
+TestWritesAgreesWithLean holds that to the model (Writes.lean, stored_sound): a summary keeps to
+the bound of summaryMaxPaths.
+
+Check: go test -tags leanmodel -count=1 -run TestWritesAgreesWithLean ./internal/leanwalk
+
+diff --git a/internal/summary.go b/internal/summary.go
+index b8e79e82a15c..04c1b53e994c 100644
+--- a/internal/summary.go
++++ b/internal/summary.go
+@@ -441,7 +441,7 @@
+ 
+ // summaryMaxPaths bounds the paths kept for one input. Past it, the input is
+ // taken to be written everywhere.
+-const summaryMaxPaths = 8
++const summaryMaxPaths = 16
+ 
+ // summaryAddPath adds path to paths, unless a path already there holds it. The
+ // empty path holds every other one.

@@ -1,0 +1,22 @@
+the Lean model's flows read a φ-node by every edge
+
+A helper's summary says which inputs may reach its result (flows), and a call result is read
+through the callee's flows (walker.call, calleeFlows). TestSummaryAgreesWithLean holds that to the
+model (Flows.lean, flows_sound): a φ-node reaches what any edge reaches. The proofs hold for any
+text Main.lean prints, so only the differential test sees a bug in it.
+
+Check: go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+
+diff --git a/proof/Main.lean b/proof/Main.lean
+index 0f07d5ca5fec..28b13da3f5ef 100644
+--- a/proof/Main.lean
++++ b/proof/Main.lean
+@@ -205,7 +205,7 @@
+         Json.mkObj [
+         ("flows", toJson ((inputs g).map fun k =>
+           Json.mkObj [
+-            ("may", toJson (S.flowsAll g k)),
++            ("may", toJson (S.mustFlows S.flowsAll g k)),
+             ("mustMerge", toJson (S.mustFlows S.flowsAll g k)),
+             ("noCalls", toJson (S.G (fun _ _ => false) g k))])),
+         ("logs", toJson ((inputs g).map fun k =>

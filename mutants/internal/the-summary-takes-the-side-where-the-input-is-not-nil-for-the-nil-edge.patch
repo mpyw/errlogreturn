@@ -1,0 +1,24 @@
+the summary takes the side where the input is not nil for the nil edge
+
+A helper's summary says which inputs it logs on every path that returns, and a caller that hands
+it an error and returns that error is reported (summaryLogs). TestSummaryAgreesWithLean holds that
+to the model (Sys.lean): the nil edge counts only on the nil side.
+
+Check: go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+
+diff --git a/internal/summary.go b/internal/summary.go
+index b8e79e82a15c..2462dbbb0f1d 100644
+--- a/internal/summary.go
++++ b/internal/summary.go
+@@ -607,9 +607,9 @@
+ 	} else if !summaryIsNil(cmp.Y) {
+ 		return 0, false
+ 	}
+-	nilSide := p.Succs[0]
++	nilSide := p.Succs[1]
+ 	if cmp.Op == token.NEQ {
+-		nilSide = p.Succs[1]
++		nilSide = p.Succs[0]
+ 	}
+ 	if nilSide != b {
+ 		return 0, false

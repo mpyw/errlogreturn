@@ -1,0 +1,21 @@
+the Lean port drops a pointer stored in memory
+
+The proofs state the writes rule (writes_sound). A port that drops a lost pointer fails them
+before the differential test runs.
+
+Check: cd proof && lake build
+Expect: error: ErrLogReturn/Writes\.lean:\d+:\d+: (unsolved goals|Tactic )
+
+diff --git a/proof/ErrLogReturn/Writes.lean b/proof/ErrLogReturn/Writes.lean
+index 268d3b8a3e1f..96c4e6c5b86b 100644
+--- a/proof/ErrLogReturn/Writes.lean
++++ b/proof/ErrLogReturn/Writes.lean
+@@ -218,7 +218,7 @@
+     | .store a (some w) =>
+       if F.aliasAddr a then []
+       else if F.isIface w then []
+-      else F.hit j w []
++      else []
+     | _ => []
+ 
+ /-- The paths that `summaryWrites` adds for input `j`, in its order, reading the callees' writes

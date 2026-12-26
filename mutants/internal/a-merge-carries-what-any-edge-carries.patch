@@ -1,0 +1,21 @@
+a merge carries what any edge carries
+
+A helper's summary says which inputs it logs on every path that returns, and a caller that hands
+it an error and returns that error is reported (summaryLogs). TestSummaryAgreesWithLean holds that
+to the model (Sys.lean): a merge counts what every edge carries.
+
+Check: go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+
+diff --git a/internal/walker.go b/internal/walker.go
+index 81677051e873..50cf5affdca1 100644
+--- a/internal/walker.go
++++ b/internal/walker.go
+@@ -196,7 +196,7 @@
+ 			common = x.inputs
+ 			continue
+ 		}
+-		maps.DeleteFunc(common, func(in ssa.Value, _ bool) bool { return !x.inputs[in] })
++		maps.Copy(common, x.inputs)
+ 	}
+ 	delete(m.open, key)
+ 	delete(hits, key)

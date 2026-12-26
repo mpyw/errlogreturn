@@ -1,0 +1,21 @@
+the Lean port takes any φ-node to be sound
+
+The proofs state the writes rule (writes_sound). A port that proves the rule with any φ-node fails
+them before the differential test runs.
+
+Check: cd proof && lake build
+Expect: error: ErrLogReturn/Writes\.lean:\d+:\d+: (unsolved goals|Tactic )
+
+diff --git a/proof/ErrLogReturn/Writes.lean b/proof/ErrLogReturn/Writes.lean
+index 268d3b8a3e1f..3ba4347c15d4 100644
+--- a/proof/ErrLogReturn/Writes.lean
++++ b/proof/ErrLogReturn/Writes.lean
+@@ -400,7 +400,7 @@
+         | none => true
+     | _ => true
+ 
+-def Writer.soundB (F : Writer) : Bool := F.phiFlatB && F.aliasOkB && F.ifaceOkB
++def Writer.soundB (F : Writer) : Bool := true && F.aliasOkB && F.ifaceOkB
+ 
+ /-! ## Runs -/
+ 

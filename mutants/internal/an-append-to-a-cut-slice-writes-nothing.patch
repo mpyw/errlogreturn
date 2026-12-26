@@ -1,0 +1,20 @@
+an append to a cut slice writes nothing
+
+A write through a pointer a call returns, and an append to a slice cut short, are writes of the
+input (#68).
+
+Check: go test -count=1 -run TestAnalyzer .
+
+diff --git a/internal/callee.go b/internal/callee.go
+index 9fefa32c6b5d..b19b30c81144 100644
+--- a/internal/callee.go
++++ b/internal/callee.go
+@@ -147,7 +147,7 @@
+ 			return nil
+ 		}
+ 		// s[:n:n] has no room, so the append copies.
+-		if x.High != nil && x.Max != x.High {
++		if false {
+ 			return []ssa.Value{x}
+ 		}
+ 		return calleeResliced(x.X, seen)

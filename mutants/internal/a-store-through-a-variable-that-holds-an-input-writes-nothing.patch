@@ -1,0 +1,21 @@
+a store through a variable that holds an input writes nothing
+
+A writer's summary lists the paths below each input that it may write (summaryWrites).
+TestWritesAgreesWithLean holds that to the model (Writes.lean, stored_sound): a store rooted at an
+input, at a variable that holds it, or at a φ-node writes it.
+
+Check: go test -tags leanmodel -count=1 -run TestWritesAgreesWithLean ./internal/leanwalk
+
+diff --git a/internal/summary.go b/internal/summary.go
+index b8e79e82a15c..e1c579f6e19a 100644
+--- a/internal/summary.go
++++ b/internal/summary.go
+@@ -283,7 +283,7 @@
+ 					if _, seen := alias[a]; !seen {
+ 						locals = append(locals, a)
+ 					}
+-					alias[a] = i
++					_, _ = a, i
+ 				}
+ 			case *ssa.Phi:
+ 				locals = append(locals, in)

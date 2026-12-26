@@ -1,0 +1,20 @@
+a merge the walk has not entered stands for all its edges
+
+A merge the walk has not entered stands for itself (walker.visit). The rejected rule expanded it
+to all of its edges.
+
+Check: env ELR_LEAN_PROGRAMS=1000 go test -tags leanmodel -count=1 -timeout 20m -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+
+diff --git a/internal/walker.go b/internal/walker.go
+index 81677051e873..2b017ec2af66 100644
+--- a/internal/walker.go
++++ b/internal/walker.go
+@@ -286,7 +286,7 @@
+ 				alts[i] = func(x *walker) { x.value(e, v) }
+ 			}
+ 			w.meet(walkerSeen{v: v}, alts)
+-		case w.expand:
++		case w.expand || w.must == nil:
+ 			for _, e := range v.Edges {
+ 				w.value(e, v)
+ 			}

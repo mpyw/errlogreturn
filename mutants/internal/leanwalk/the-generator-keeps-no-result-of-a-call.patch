@@ -1,0 +1,20 @@
+the generator keeps no result of a call
+
+Floors: a generator that stops writing a shape fails the test, instead of passing it by not
+trying.
+
+Check: go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+
+diff --git a/internal/leanwalk/gen_test.go b/internal/leanwalk/gen_test.go
+index 41cd6c3e2f10..2a6c196a3719 100644
+--- a/internal/leanwalk/gen_test.go
++++ b/internal/leanwalk/gen_test.go
+@@ -423,7 +423,7 @@
+ // for the first helper of a cluster with no cycle, which has no helper to call.
+ func (g *genGen) genResultCall() genStmt {
+ 	s := g.genCallStmt()
+-	if s.kind == genCallFn {
++	if false {
+ 		s.result, s.dst = true, g.genVarIdx()
+ 		// A parameter more often than not, so that the result may be an input.
+ 		for i := range s.args {

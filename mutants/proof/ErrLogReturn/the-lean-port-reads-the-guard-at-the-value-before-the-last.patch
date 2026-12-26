@@ -1,0 +1,20 @@
+the Lean port reads the guard at the value before the last
+
+No theorem states which exits the port drops, so the differential test catches a port that reads
+the last value of the counter wrong.
+
+Check: env ELR_LEAN_PROGRAMS=1000 go test -tags leanmodel -count=1 -timeout 20m -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+
+diff --git a/proof/ErrLogReturn/Loop.lean b/proof/ErrLogReturn/Loop.lean
+index 1d079eb6f734..b06132154fa5 100644
+--- a/proof/ErrLogReturn/Loop.lean
++++ b/proof/ErrLogReturn/Loop.lean
+@@ -187,7 +187,7 @@
+     !P.otherCounter h c cnd bd &&
+       (!cnd.reads c.dst ||
+         match cnd with
+-        | .cmp _ op k => op.holds last k == yes
++        | .cmp _ op k => op.holds (last - 1) k == yes
+         | _ => false)
+ 
+ /-- The exits of the loop headed by `h` that the walk from a log in `b` leaves out. -/

@@ -1,0 +1,20 @@
+the Lean port summarizes a helper again while it is being summarized
+
+The proofs hold for either side of a nil test, and for any order of summarizing, so the
+differential test catches a port that takes the wrong side, or that summarizes a helper again.
+
+Check: go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+
+diff --git a/proof/ErrLogReturn/Sys.lean b/proof/ErrLogReturn/Sys.lean
+index 529f63a58829..b88eb9b5805e 100644
+--- a/proof/ErrLogReturn/Sys.lean
++++ b/proof/ErrLogReturn/Sys.lean
+@@ -589,7 +589,7 @@
+ def Sys.summarize (S : Sys) : Nat → List Nat → Memo → Nat → Memo
+   | 0, _, m, _ => m
+   | fuel + 1, stack, m, g =>
+-    if (m.get? g).isSome || stack.contains g then m
++    if (m.get? g).isSome then m
+     else
+       match S[g]? with
+       | none => m

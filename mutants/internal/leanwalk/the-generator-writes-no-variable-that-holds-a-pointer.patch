@@ -1,0 +1,20 @@
+the generator writes no variable that holds a pointer
+
+Floors: a generator that stops writing a shape fails the test, instead of passing it by not
+trying.
+
+Check: go test -tags leanmodel -count=1 -run TestWritesAgreesWithLean ./internal/leanwalk
+
+diff --git a/internal/leanwalk/writes_test.go b/internal/leanwalk/writes_test.go
+index 994f1c2f770d..cb846d737ffe 100644
+--- a/internal/leanwalk/writes_test.go
++++ b/internal/leanwalk/writes_test.go
+@@ -158,7 +158,7 @@
+ 		g.line(depth+1, "x%d = %s", v, g.ptr())
+ 		g.line(depth, "}")
+ 		g.write(depth, fmt.Sprintf("x%d", v))
+-	case n < 88:
++	case false:
+ 		// A local variable that holds a pointer, and a write through it.
+ 		v := g.vars
+ 		g.vars++

@@ -1,0 +1,21 @@
+the Lean port's flows follow the first edge of a φ-node
+
+The proofs state the flows rule (flows_sound). A port that drops the call result, or follows one
+edge of a φ-node, fails them before the differential test runs.
+
+Check: cd proof && lake build
+Build: cd proof && lake build ErrLogReturn.Sys
+
+diff --git a/proof/ErrLogReturn/Sys.lean b/proof/ErrLogReturn/Sys.lean
+index 529f63a58829..f613f170910b 100644
+--- a/proof/ErrLogReturn/Sys.lean
++++ b/proof/ErrLogReturn/Sys.lean
+@@ -97,7 +97,7 @@
+   | n + 1, x =>
+     x == p ||
+       P.blocks.any (fun blk => blk.phis.any fun φ =>
+-        φ.dst == x && φ.edges.any fun e => P.flowsFrom v p n e.2) ||
++        φ.dst == x && (φ.edges.take 1).any fun e => P.flowsFrom v p n e.2) ||
+       P.resultAny x fun h args =>
+         (List.range args.length).any fun k => v h k && argCarries (P.flowsFrom v p n) args k
+ 

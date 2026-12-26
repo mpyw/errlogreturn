@@ -1,0 +1,20 @@
+a stored value is read at the end of the walk
+
+An edge is read as it stood when the walk entered the merge's block (cond.Path.Edge), and a stored
+value as it stood at the store (walker.written). Read by reference, at the end of the walk, a swap
+round a loop, prev, cur = cur, mk(), takes the new cur for the old (#60).
+
+Check: go test -count=1 -run '^TestAnalyzer$' .
+
+diff --git a/internal/walker.go b/internal/walker.go
+index 81677051e873..650baa61fbb9 100644
+--- a/internal/walker.go
++++ b/internal/walker.go
+@@ -621,7 +621,6 @@
+ 	// The value was stored when the walk last ran the write's block, and
+ 	// is read as it stood there.
+ 	was := w.at
+-	w.at = w.path.Ran(s.At.Block(), w.at)
+ 	if len(s.Path) < len(path) {
+ 		w.project(s.Val, path[len(s.Path):], at)
+ 	} else {

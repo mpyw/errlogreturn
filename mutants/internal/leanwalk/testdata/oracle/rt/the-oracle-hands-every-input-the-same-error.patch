@@ -1,0 +1,23 @@
+the oracle hands every input the same error
+
+The oracle runs the generated programs (internal/leanwalk/oracle_test.go, on the runtime in
+internal/leanwalk/testdata/oracle/rt), and holds the model and the analyzer to what the runs do. A
+bug in how the oracle runs a program, or reads a run, must fail it, not pass it by backing
+nothing.
+
+Check: go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+Build: go build -o /dev/null ./internal/leanwalk/testdata/oracle/rt
+
+diff --git a/internal/leanwalk/testdata/oracle/rt/rt.go b/internal/leanwalk/testdata/oracle/rt/rt.go
+index 2eb5f5ac80bc..d241e3686ee9 100644
+--- a/internal/leanwalk/testdata/oracle/rt/rt.go
++++ b/internal/leanwalk/testdata/oracle/rt/rt.go
+@@ -138,7 +138,7 @@
+ 	}()
+ 	inputs := make([]error, d.Inputs)
+ 	for k := range inputs {
+-		inputs[k] = Err{-1 - k}
++		inputs[k] = Err{-1}
+ 	}
+ 	d.Run(inputs)
+ 	return false

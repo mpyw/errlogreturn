@@ -1,0 +1,20 @@
+the Lean model's rejected rule reports nothing
+
+The proofs hold for any text Main.lean prints, so only the differential test sees a bug in it: the
+floors count what it prints, and the test holds each return and each log call to the analyzer's.
+
+Check: env ELR_LEAN_PROGRAMS=1000 go test -tags leanmodel -count=1 -timeout 20m -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+
+diff --git a/proof/Main.lean b/proof/Main.lean
+index 0f07d5ca5fec..d1b3b4ebfbb2 100644
+--- a/proof/Main.lean
++++ b/proof/Main.lean
+@@ -164,7 +164,7 @@
+       ("withinBudget", toJson true),
+       ("reports", toJson (P.reports.map (reportJson P))),
+       ("genuine", toJson (P.genuine.map siteJson)),
+-      ("expand", toJson (P.expandReports.map siteJson)),
++      ("expand", toJson ([] : List Json)),
+       -- Without a φ-node that reads one of its own cycle, an operand φ-node is never of a block
+       -- the walk enters after its reader, and the rule that reads by reference reports what the
+       -- analyzer does. Its walks are not listed again then.

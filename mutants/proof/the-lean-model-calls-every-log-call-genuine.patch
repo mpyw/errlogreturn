@@ -1,0 +1,21 @@
+the Lean model calls every log call genuine
+
+The oracle runs the generated programs (internal/leanwalk/oracle_test.go, on the runtime in
+internal/leanwalk/testdata/oracle/rt), and holds the model and the analyzer to what the runs do. A
+claim of the model that the analyzer does not make, Prog.genuine, is held by the oracle alone.
+
+Check: env ELR_LEAN_PROGRAMS=1000 go test -tags leanmodel -count=1 -timeout 20m -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+
+diff --git a/proof/Main.lean b/proof/Main.lean
+index 0f07d5ca5fec..93509a5dc16e 100644
+--- a/proof/Main.lean
++++ b/proof/Main.lean
+@@ -163,7 +163,7 @@
+       ("wellFormed", toJson true),
+       ("withinBudget", toJson true),
+       ("reports", toJson (P.reports.map (reportJson P))),
+-      ("genuine", toJson (P.genuine.map siteJson)),
++      ("genuine", toJson (P.sites.map fun (b, i, _) => siteJson (b, i))),
+       ("expand", toJson (P.expandReports.map siteJson)),
+       -- Without a φ-node that reads one of its own cycle, an operand φ-node is never of a block
+       -- the walk enters after its reader, and the rule that reads by reference reports what the

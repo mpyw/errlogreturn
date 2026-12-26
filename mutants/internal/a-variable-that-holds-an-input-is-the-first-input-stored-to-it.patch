@@ -1,0 +1,23 @@
+a variable that holds an input is the first input stored to it
+
+A variable stored one input and then another is the last alone, and a store to a variable that
+holds an input loses nothing, so a reassigned variable and a cursor that only reads write nothing
+they do not (testdata/src/aliaswrites). An interface stored in a local struct writes nothing
+(ifaceStore_miss), so a helper that overwrites it before the write lists no write of the input.
+
+Check: go test -count=1 -run '^TestAnalyzer$' .
+
+diff --git a/internal/summary.go b/internal/summary.go
+index b8e79e82a15c..ffa6bbc12011 100644
+--- a/internal/summary.go
++++ b/internal/summary.go
+@@ -282,8 +282,8 @@
+ 				if i, ok := pos[in.Val]; ok {
+ 					if _, seen := alias[a]; !seen {
+ 						locals = append(locals, a)
++						alias[a] = i
+ 					}
+-					alias[a] = i
+ 				}
+ 			case *ssa.Phi:
+ 				locals = append(locals, in)

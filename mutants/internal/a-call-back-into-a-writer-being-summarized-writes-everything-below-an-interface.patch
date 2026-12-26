@@ -1,0 +1,21 @@
+a call back into a writer being summarized writes everything below an interface
+
+A writer's summary lists the paths below each input that it may write (summaryWrites).
+TestWritesAgreesWithLean holds that to the model (Writes.lean, stored_sound): the entry of a
+writer being summarized writes nothing below an interface (iface_miss, #68).
+
+Check: go test -tags leanmodel -count=1 -run TestWritesAgreesWithLean ./internal/leanwalk
+
+diff --git a/internal/summary.go b/internal/summary.go
+index b8e79e82a15c..23d6b8b8cd8d 100644
+--- a/internal/summary.go
++++ b/internal/summary.go
+@@ -87,7 +87,7 @@
+ 	ins := summaryInputs(fn)
+ 	s := &summary{flows: make([]uint64, len(ins)), logs: make([]bool, len(ins)), writes: make([][][]int, len(ins))}
+ 	for i, in := range ins {
+-		if _, iface := in.Type().Underlying().(*types.Interface); summaryPointer(in) && !iface {
++		if _, iface := in.Type().Underlying().(*types.Interface); summaryPointer(in) && (iface || !iface) {
+ 			s.writes[i] = [][]int{{}}
+ 		}
+ 	}

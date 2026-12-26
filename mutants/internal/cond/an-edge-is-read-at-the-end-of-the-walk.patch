@@ -1,0 +1,21 @@
+an edge is read at the end of the walk
+
+An edge is read as it stood when the walk entered the merge's block (cond.Path.Edge), and a stored
+value as it stood at the store (walker.written). Read by reference, at the end of the walk, a swap
+round a loop, prev, cur = cur, mk(), takes the new cur for the old (#60).
+
+Check: env ELR_LEAN_PROGRAMS=1000 go test -tags leanmodel -count=1 -timeout 20m -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+
+diff --git a/internal/cond/cond.go b/internal/cond/cond.go
+index db4b43cd7677..02c3de1d4b0f 100644
+--- a/internal/cond/cond.go
++++ b/internal/cond/cond.go
+@@ -45,7 +45,7 @@
+ 		return nil, 0, false
+ 	}
+ 	e, ok := p.Phis[x]
+-	return e, d - 1, ok
++	return e, at, ok
+ }
+ 
+ // Ran is the point at which block b last ran, for a read at the point at:

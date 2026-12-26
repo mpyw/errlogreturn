@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"math/rand/v2"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -335,6 +336,8 @@ var summaryFloorMins = map[string]int{
 	"helpers in a cycle of two or more":                               300,
 	"logs of a mutually recursive helper that the summary leaves out": 20,
 	"clusters whose summary depends on the order":                     20,
+	// A helper with a call that is a statement of its own, f2(p0), which drops the result.
+	"helpers that drop the result of a call": 1250,
 	// Call results: a helper that keeps one, both answers of `flows`, a flow that only the
 	// may reading of a φ-node gives, one that only a call result gives (`flows_sound`), and a log
 	// that only the may-flow through a logged call result gives (`pick_unsound`, #62).
@@ -357,6 +360,9 @@ func summaryKeepsResult(p extractProg) bool {
 	}
 	return false
 }
+
+// summaryDropRE matches a call of a helper that is a statement of its own.
+var summaryDropRE = regexp.MustCompile(`(?m)^\t+f\d+\(`)
 
 func (f floorCounts) addSummaryCluster(c *summaryCluster) {
 	for _, h := range c.helpers {
@@ -412,6 +418,9 @@ func (f floorCounts) addSummary(h *summaryHelper, cycle bool) {
 	}
 	if summaryKeepsResult(h.ex.prog) {
 		f["helpers that keep the result of a call"]++
+	}
+	if summaryDropRE.MatchString(h.source) {
+		f["helpers that drop the result of a call"]++
 	}
 	for _, fl := range h.flows {
 		if fl.May {

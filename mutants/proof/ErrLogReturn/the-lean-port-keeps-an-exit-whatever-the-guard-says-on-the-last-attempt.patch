@@ -1,0 +1,20 @@
+the Lean port keeps an exit whatever the guard says on the last attempt
+
+No theorem states which exits the port drops, so the differential test catches a port that reads
+the last value of the counter wrong.
+
+Check: env ELR_LEAN_PROGRAMS=1000 go test -tags leanmodel -count=1 -timeout 20m -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+
+diff --git a/proof/ErrLogReturn/Loop.lean b/proof/ErrLogReturn/Loop.lean
+index 1d079eb6f734..6cd608c8be7a 100644
+--- a/proof/ErrLogReturn/Loop.lean
++++ b/proof/ErrLogReturn/Loop.lean
+@@ -208,7 +208,7 @@
+           if lc.tests.length == 1 && !P.readsCounter h b c isTest bd then []
+           else
+             lc.tests.filterMap fun t =>
+-              if !lc.known || t.value != lc.last || !P.logsAt h b c lc.last isTest bd
++              if !lc.known || t.value != lc.last
+               then some (t.p, t.exit) else none
+ 
+ /-- `loop.Exits`: the edges the walk from a log call in `b` does not take. -/

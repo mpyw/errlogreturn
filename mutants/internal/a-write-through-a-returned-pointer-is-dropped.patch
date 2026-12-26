@@ -1,0 +1,20 @@
+a write through a returned pointer is dropped
+
+A write through a pointer a call returns, and an append to a slice cut short, are writes of the
+input (#68).
+
+Check: go test -count=1 -run TestAnalyzer .
+
+diff --git a/internal/summary.go b/internal/summary.go
+index b8e79e82a15c..e94b21995048 100644
+--- a/internal/summary.go
++++ b/internal/summary.go
+@@ -315,7 +315,7 @@
+ 			}
+ 			return
+ 		}
+-		if call, idx, ok := summaryCallResult(root); ok {
++		if call, idx, ok := summaryCallResult(root); ok && idx < 0 {
+ 			for _, w := range summaryPointsTo(call, idx) {
+ 				if r, base := store.LocateArg(w.Val); r != nil {
+ 					add(r, slices.Concat(base, w.Path, path), seen)

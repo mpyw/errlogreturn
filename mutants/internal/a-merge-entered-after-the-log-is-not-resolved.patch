@@ -1,0 +1,19 @@
+a merge entered after the log is not resolved
+
+The walk resolves the φ-nodes of a block it enters to the edge it came in on (checkWalk.enter).
+
+Check: env ELR_LEAN_PROGRAMS=1000 go test -tags leanmodel -count=1 -timeout 20m -run TestAnalyzerAgreesWithLean ./internal/leanwalk
+
+diff --git a/internal/check.go b/internal/check.go
+index 01879981f747..cd1004d2bf30 100644
+--- a/internal/check.go
++++ b/internal/check.go
+@@ -489,7 +489,7 @@
+ 		if !ok {
+ 			break
+ 		}
+-		if pred >= 0 && pred < len(phi.Edges) {
++		if false && pred >= 0 && pred < len(phi.Edges) {
+ 			resolved = append(resolved, phi)
+ 			w.path.Phis[phi] = phi.Edges[pred]
+ 			w.phiVal[w.reads.phiIdx[phi]] = phi.Edges[pred]

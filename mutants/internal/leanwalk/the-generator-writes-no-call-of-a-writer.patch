@@ -1,0 +1,20 @@
+the generator writes no call of a writer
+
+Floors: a generator that stops writing a shape fails the test, instead of passing it by not
+trying.
+
+Check: go test -tags leanmodel -count=1 -run TestWritesAgreesWithLean ./internal/leanwalk
+
+diff --git a/internal/leanwalk/writes_test.go b/internal/leanwalk/writes_test.go
+index 994f1c2f770d..bd20237661a9 100644
+--- a/internal/leanwalk/writes_test.go
++++ b/internal/leanwalk/writes_test.go
+@@ -147,7 +147,7 @@
+ 		} else {
+ 			g.line(depth, "sinkAny = %s", g.ptr())
+ 		}
+-	case n < 69:
++	case false:
+ 		g.call(depth)
+ 	case n < 78:
+ 		// A φ-node of pointers.
