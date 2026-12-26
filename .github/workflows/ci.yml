@@ -197,7 +197,7 @@ jobs:
       # must wait longer, so that go test reports its timeout itself.
       - name: Run mutpatch
         if: matrix.shard
-        uses: mpyw/mutpatch@v0.1.1
+        uses: mpyw/mutpatch@v0.2.0
         with:
           shard: ${{ matrix.shard }}
           args: --timeout=25m
