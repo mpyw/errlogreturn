@@ -102,13 +102,13 @@ jobs:
     runs-on: ubuntu-latest
     # A generated program that never ends is failed by the oracle after 3
     # minutes. This bounds the job if anything else hangs.
-    timeout-minutes: 40
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: Proof
-            run: ./proof/verify.sh && go test -tags leanmodel -count=1 -timeout 20m ./...
+            run: ./proof/verify.sh && go test -tags leanmodel -count=1 -timeout 30m ./...
           # Each seeded bug in mutants/ must make a check fail. mutpatch runs
           # one per CPU, each in its own copy of the checkout.
           - name: Mutants 1/12

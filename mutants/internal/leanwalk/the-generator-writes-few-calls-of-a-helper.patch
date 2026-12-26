@@ -1,4 +1,4 @@
-the generator writes no call of a helper
+the generator writes few calls of a helper
 
 Floors: a generator that stops writing a shape fails the test, instead of passing it by not
 trying.

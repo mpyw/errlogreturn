@@ -1,0 +1,20 @@
+the generator writes fewer calls that drop the result
+
+Floors: a generator that writes less of a shape fails the test, instead of passing it by not
+trying. This turns off one of the three places that write `f2(p0, v1)` as a statement of its own.
+
+Check: go test -tags leanmodel -count=1 -run TestSummaryAgreesWithLean ./internal/leanwalk
+
+diff --git a/internal/leanwalk/gen_test.go b/internal/leanwalk/gen_test.go
+index 41cd6c3e2f10b45664cd95b25172305d77740266..52ad9cb22d9a703af0e79cc102c705b7f03d6a47 100644
+--- a/internal/leanwalk/gen_test.go
++++ b/internal/leanwalk/gen_test.go
+@@ -626,7 +626,7 @@ func (g *genGen) genStmt(depth int) genStmt {
+ 	if g.helper && g.genPick(9) {
+ 		return g.genResultCall()
+ 	}
+-	if g.helper && g.genPick(9) {
++	if false {
+ 		return g.genCallStmt()
+ 	}
+ 	for {
