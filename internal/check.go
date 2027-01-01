@@ -60,14 +60,18 @@ type checkBook struct {
 //
 //declscope:shared
 func (c *checker) check(fn *ssa.Function) {
-	live := checkLive(fn)
+	// Few functions log, so live is found at the first log call (#83).
+	var live map[*ssa.BasicBlock]bool
 	for _, b := range fn.Blocks {
-		if !live[b] {
-			continue
-		}
 		for i, instr := range b.Instrs {
 			u, ok := c.sinkAt(instr)
-			if !ok || !c.checkReportable(instr.Pos()) {
+			if !ok {
+				continue
+			}
+			if live == nil {
+				live = checkLive(fn)
+			}
+			if !live[b] || !c.checkReportable(instr.Pos()) {
 				continue
 			}
 			if ret := c.checkReturned(fn, b, i, u); ret != nil {
@@ -1219,14 +1223,10 @@ func checkIsNil(v ssa.Value) bool {
 // without taking a branch whose condition is a constant the other way, and
 // not under branches whose conditions contradict (checkConditions). Code
 // under if debug, with debug a false constant, never runs. Nor does the body
-// of if i >= 3 in a loop that runs while i < 3.
+// of if i >= 3 in a loop that runs while i < 3. fn has a body.
 func checkLive(fn *ssa.Function) map[*ssa.BasicBlock]bool {
-	live := make(map[*ssa.BasicBlock]bool)
-	if len(fn.Blocks) == 0 {
-		return live
-	}
 	stack := []*ssa.BasicBlock{fn.Blocks[0]}
-	live[fn.Blocks[0]] = true
+	live := map[*ssa.BasicBlock]bool{fn.Blocks[0]: true}
 	for len(stack) > 0 {
 		b := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
