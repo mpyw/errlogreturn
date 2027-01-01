@@ -216,8 +216,8 @@ func summaryList(l []int) []int {
 // the analyzer reported the call in its caller. It returns the package's clusters.
 func summaryExtract(t *testing.T, p int, src genSummarySource, res *analysistest.Result) []*summaryCluster {
 	t.Helper()
-	// errlogreturn runs buildssa from its own Run and keeps no result, so
-	// build the same SSA again from the pass it analyzed.
+	// errlogreturn builds its SSA in Run and keeps none of it, so build the
+	// same SSA again from the pass it analyzed.
 	result, err := buildssa.Analyzer.Run(res.Pass)
 	if err != nil {
 		t.Fatal(err)

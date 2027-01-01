@@ -392,8 +392,8 @@ func leanRun(t *testing.T, sources []genSource) []*leanProgram {
 // and reads the analyzer's reports onto them.
 func leanExtractAll(t *testing.T, p int, src genSource, res *analysistest.Result) []*leanProgram {
 	t.Helper()
-	// errlogreturn runs buildssa from its own Run and keeps no result, so
-	// build the same SSA again from the pass it analyzed.
+	// errlogreturn builds its SSA in Run and keeps none of it, so build the
+	// same SSA again from the pass it analyzed.
 	result, err := buildssa.Analyzer.Run(res.Pass)
 	if err != nil {
 		t.Fatal(err)
