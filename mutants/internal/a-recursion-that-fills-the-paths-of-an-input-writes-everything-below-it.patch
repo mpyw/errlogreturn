@@ -1,0 +1,21 @@
+a recursion that fills the paths of an input writes everything below it
+
+A writer's summary lists the paths below each input that it may write (summaryWrites).
+Once an input has summaryMaxPaths of them, a repeated pass merges a path with the nearest one
+(summaryBound).
+
+Check: go test -count=1 -run '^TestAnalyzer$' .
+
+diff --git a/internal/summary.go b/internal/summary.go
+index 52ff42c..70b69ca 100644
+--- a/internal/summary.go
++++ b/internal/summary.go
+@@ -514,7 +514,7 @@ func summaryBound(paths [][]int, path []int) []int {
+ 	if len(paths) < summaryMaxPaths {
+ 		return path
+ 	}
+-	n := len(path)
++	n := 0
+ 	for !slices.ContainsFunc(paths, func(p []int) bool { return summaryPrefix(path[:n], p) }) {
+ 		n--
+ 	}

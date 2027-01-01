@@ -1,0 +1,20 @@
+a recursion that steps down adds paths longer than any read
+
+A writer's summary lists the paths below each input that it may write (summaryWrites).
+A repeated pass cuts a path at walkerMaxPath (summaryBound).
+
+Check: go test -count=1 -run '^TestAnalyzer$' .
+
+diff --git a/internal/summary.go b/internal/summary.go
+index 52ff42c..c7d2f5d 100644
+--- a/internal/summary.go
++++ b/internal/summary.go
+@@ -510,7 +510,7 @@ func summaryBound(paths [][]int, path []int) []int {
+ 	if slices.ContainsFunc(paths, func(p []int) bool { return summaryPrefix(p, path) }) {
+ 		return path
+ 	}
+-	path = path[:min(len(path), walkerMaxPath)]
++	path = path[:max(0, len(path))]
+ 	if len(paths) < summaryMaxPaths {
+ 		return path
+ 	}

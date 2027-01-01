@@ -1,0 +1,19 @@
+the Lean model repeats no writer
+
+The proofs hold for any text Main.lean prints, so only the differential test sees a bug in it.
+
+Check: go test -tags leanmodel -count=1 -run TestWritesAgreesWithLean ./internal/leanwalk
+
+diff --git a/proof/Main.lean b/proof/Main.lean
+index afd8bfe..c6eced3 100644
+--- a/proof/Main.lean
++++ b/proof/Main.lean
+@@ -262,7 +262,7 @@ def writes (j : Json) : Except String Json := do
+     return Json.mkObj [("wellFormed", toJson false), ("why", toJson s!"writer {i}: {why}")]
+   | none =>
+     -- `WSys.stored` and `WSys.writesFixB`, with the table found once.
+-    let stored := (S.analyzeBy maxPasses).table
++    let stored := (S.analyzeBy 0).table
+     return Json.mkObj [
+       ("wellFormed", toJson true),
+       ("fix", toJson (S.closedB stored)),

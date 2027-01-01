@@ -1,0 +1,21 @@
+a call back into a writer being summarized is not read again
+
+A writer's summary lists the paths below each input that it may write (summaryWrites).
+writes holds what a call back into the function writes too: the writers that call one another are
+repeated until no table changes (summaryPass, #68).
+
+Check: go test -count=1 -run '^TestAnalyzer$' .
+
+diff --git a/internal/summary.go b/internal/summary.go
+index 52ff42c..dfbdd74 100644
+--- a/internal/summary.go
++++ b/internal/summary.go
+@@ -182,7 +182,7 @@ func (c *checker) summaryPass(fn *ssa.Function) bool {
+ 		return true
+ 	}
+ 	was := s.writes
+-	s.writes = c.summaryWrites(fn, ins, was)
++	s.writes = was
+ 	return !slices.EqualFunc(was, s.writes, func(p, q [][]int) bool {
+ 		return slices.EqualFunc(p, q, slices.Equal[[]int])
+ 	})
