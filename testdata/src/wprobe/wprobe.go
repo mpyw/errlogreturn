@@ -1,10 +1,9 @@
 // Package wprobe holds the helpers of #68: each writes the memory of its caller
 // through a shape that summaryWrites must list, so the caller that logs the
 // error stored there, hands the memory over, and returns it is silent. A write
-// through a call back into a function being summarized that hands it an
-// interface, through a variable stored one input and then another, and through
-// an interface stored in a local struct are still missed, and their callers are
-// still reported.
+// through a variable stored one input and then another, and through an interface
+// stored in a local struct are still missed, and their callers are still
+// reported.
 package wprobe
 
 import (
@@ -110,7 +109,7 @@ func aliasCaller() error {
 }
 
 // interface swapped in recursion.
-func swapW(a, b any) { // want swapW:`^writes p0\.0$`
+func swapW(a, b any) { // want swapW:`^writes p0\.0, writes p1\.0$`
 	if c() {
 		swapW(b, a)
 		return
@@ -121,9 +120,147 @@ func swapW(a, b any) { // want swapW:`^writes p0\.0$`
 func swapCaller() error {
 	var t, u T
 	t.err = do()
-	log.Println(t.err) // want `error is logged here`
+	log.Println(t.err)
 	swapW(&u, &t)
 	return t.err
+}
+
+// swapW writes another field than the caller reads.
+func swapNextCaller() error {
+	var t, u T
+	t.next = &T{err: do()}
+	log.Println(t.next.err) // want `error is logged here`
+	swapW(&u, &t)
+	return t.next.err
+}
+
+// interface swapped in mutual recursion: whichever of the two is summarized
+// first, the other reads it before it is done.
+func pingW(a, b any) { // want pingW:`^writes p0\.0, writes p1\.0$`
+	pongW(b, a)
+}
+
+func pongW(a, b any) { // want pongW:`^writes p0\.0, writes p1\.0$`
+	if c() {
+		pingW(a, b)
+		return
+	}
+	a.(*T).err = nil
+}
+
+func pingCaller() error {
+	var t, u T
+	t.err = do()
+	log.Println(t.err)
+	pingW(&t, &u)
+	return t.err
+}
+
+func pongCaller() error {
+	var t, u T
+	t.err = do()
+	log.Println(t.err)
+	pongW(&u, &t)
+	return t.err
+}
+
+// three interfaces turned in a cycle of three functions, entered from a fourth.
+func turnW(a, b, d any) { turn1W(a, b, d) } // want turnW:`^writes p0\.0, writes p1\.0, writes p2\.0$`
+
+func turn1W(a, b, d any) { turn2W(b, d, a) } // want turn1W:`^writes p0\.0, writes p1\.0, writes p2\.0$`
+
+func turn2W(a, b, d any) { turn3W(a, b, d) } // want turn2W:`^writes p0\.0, writes p1\.0, writes p2\.0$`
+
+func turn3W(a, b, d any) { // want turn3W:`^writes p0\.0, writes p1\.0, writes p2\.0$`
+	if c() {
+		turn1W(a, b, d)
+		return
+	}
+	a.(*T).err = nil
+}
+
+func turnCaller() error {
+	var t, u, v T
+	t.err = do()
+	log.Println(t.err)
+	turnW(&t, &u, &v)
+	return t.err
+}
+
+// the same swap in a recursion that only reads writes nothing.
+func swapR(a, b any) bool {
+	if c() {
+		return swapR(b, a)
+	}
+	return a.(*T).err == nil
+}
+
+func swapReadCaller() error {
+	var t, u T
+	t.err = do()
+	log.Println(t.err) // want `error is logged here`
+	swapR(&u, &t)
+	return t.err
+}
+
+// N is a node with a field that the recursions below do not write.
+type N struct {
+	err, kept, tag error
+	next           *N
+}
+
+// a recursion that steps down through an interface: each level adds a path, up
+// to the longest path of a memory read.
+func downW(a any) { // want downW:`^writes p0\.0, writes p0\.3\.\*\.0, writes p0\.3\.\*\.3\.\*\.0, writes p0\.3\.\*\.3\.\*\.3\.\*\.0, writes p0\.3\.\*\.3\.\*\.3\.\*\.3\.\*$`
+	n := a.(*N)
+	n.err = nil
+	if n.next != nil {
+		downW(n.next)
+	}
+}
+
+func downCaller() error {
+	var t N
+	t.next = &N{next: &N{err: do()}}
+	log.Println(t.next.next.err)
+	downW(&t)
+	return t.next.next.err
+}
+
+func downKeptCaller() error {
+	var t N
+	t.next = &N{kept: do()}
+	log.Println(t.next.kept) // want `error is logged here`
+	downW(&t)
+	return t.next.kept
+}
+
+// one that writes two fields reaches more paths than summaryMaxPaths keeps, and
+// is taken to write everything below the pointer it steps to, as a recursion on
+// a *N is. What it writes at the first level stays apart.
+func down2W(a any) { // want down2W:`^writes p0\.0, writes p0\.2, writes p0\.3\.\*$`
+	n := a.(*N)
+	n.err = nil
+	n.tag = nil
+	if n.next != nil {
+		down2W(n.next)
+	}
+}
+
+func down2Caller() error {
+	var t N
+	t.next = &N{next: &N{err: do()}}
+	log.Println(t.next.next.err)
+	down2W(&t)
+	return t.next.next.err
+}
+
+func down2KeptCaller() error {
+	var t N
+	t.kept = do()
+	log.Println(t.kept) // want `error is logged here`
+	down2W(&t)
+	return t.kept
 }
 
 // accessor result.
