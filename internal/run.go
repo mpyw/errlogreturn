@@ -100,12 +100,13 @@ func runExport(c *checker, fns []*ssa.Function) {
 			f.Must = s.must[:n]
 		}
 		if f.Sink || f.meaningful() || runGuessWrong(fn, f) {
-			c.pass.ExportObjectFact(obj, f)
+			c.factAdd(obj, f)
 		}
 	}
+	c.factExport()
+	// The sinks left are methods of interfaces.
 	for _, obj := range c.directives.Sinks() {
-		var f Fact
-		if !c.pass.ImportObjectFact(obj, &f) {
+		if c.factOf(obj) == nil {
 			c.pass.ExportObjectFact(obj, &Fact{Sink: true})
 		}
 	}

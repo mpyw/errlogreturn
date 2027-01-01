@@ -7,6 +7,7 @@ import (
 	"golang.org/x/tools/go/analysis/analysistest"
 
 	"github.com/mpyw/errlogreturn"
+	"github.com/mpyw/errlogreturn/internal/facttest"
 )
 
 // TestNew runs an analyzer that New builds with the sinks TestSinksFlag sets
@@ -22,7 +23,7 @@ func TestNew(t *testing.T) {
 	if a.Flags.Lookup("sinks") != nil {
 		t.Error("an analyzer New built has flags, want none")
 	}
-	analysistest.Run(t, analysistest.TestData(), a, "sinkflag")
+	facttest.Run(t, analysistest.TestData(), a, "sinkflag")
 }
 
 func TestNewRejectsBadSinks(t *testing.T) {

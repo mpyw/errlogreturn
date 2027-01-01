@@ -387,8 +387,8 @@ func writesAsk(t *testing.T, clusters []*writesCluster) {
 // fact lists for it.
 func writesExtract(t *testing.T, p int, src writesSource, res *analysistest.Result) []*writesCluster {
 	t.Helper()
-	// errlogreturn runs buildssa from its own Run and keeps no result, so
-	// build the same SSA again from the pass it analyzed.
+	// errlogreturn builds its SSA in Run and keeps none of it, so build the
+	// same SSA again from the pass it analyzed.
 	result, err := buildssa.Analyzer.Run(res.Pass)
 	if err != nil {
 		t.Fatal(err)
@@ -399,11 +399,10 @@ func writesExtract(t *testing.T, p int, src writesSource, res *analysistest.Resu
 		byName[fn.Name()] = fn
 	}
 	facts := make(map[string]*internal.Fact)
-	for obj, fs := range res.Facts {
-		for _, f := range fs {
-			if f, ok := f.(*internal.Fact); ok {
-				facts[obj.Name()] = f
-			}
+	// The writers are functions, so their facts are in the package's table.
+	for _, f := range res.Facts[nil] {
+		for _, e := range f.(*internal.FactTable).Entries {
+			facts[e.Name] = e.Fact
 		}
 	}
 	var out []*writesCluster

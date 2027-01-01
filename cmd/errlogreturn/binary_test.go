@@ -8,7 +8,7 @@ import (
 
 // buildBinary builds the command as a user installs it.
 //
-//declscope:shared // e2e_test.go and sink_e2e_test.go run the built command
+//declscope:shared // the end-to-end tests run the built command
 func buildBinary(t *testing.T) string {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "errlogreturn")

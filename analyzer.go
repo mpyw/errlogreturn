@@ -24,14 +24,14 @@ import (
 // run it on every dependency first, the standard library included. The
 // checker keeps the result of every analyzer an action requires until the
 // whole run ends, so requiring buildssa kept the SSA of every dependency alive
-// at once (#83). buildssa is therefore not required but run from Run, and its
-// SSA is released when the pass ends. errlogreturn requires ctrlflow, which
-// buildssa reads and which already runs on every dependency for its own facts,
+// at once (#83). Run therefore builds the SSA itself (internal/srcssa), and it
+// is released when the pass ends. errlogreturn requires ctrlflow, which the SSA
+// is built with and which already runs on every dependency for its own facts,
 // and inspect, which ctrlflow requires, so its inspector is not built twice.
 var Analyzer = analyzerWithFlags()
 
-// ErrNoSSA is returned when the pass carries no ctrlflow result, which
-// buildssa reads to build the SSA. It means the analyzer was registered
+// ErrNoSSA is returned when the pass carries no ctrlflow result, which the
+// SSA is built with. It means the analyzer was registered
 // without its requirement.
 var ErrNoSSA = internal.ErrRunWithoutSSA
 
@@ -80,7 +80,7 @@ func analyzerBuild(config func() internal.Config) *analysis.Analyzer {
 		Doc:       "reports an error that is both logged and returned",
 		URL:       "https://github.com/mpyw/errlogreturn",
 		Requires:  []*analysis.Analyzer{ctrlflow.Analyzer, inspect.Analyzer},
-		FactTypes: []analysis.Fact{new(internal.Fact)},
+		FactTypes: []analysis.Fact{new(internal.Fact), new(internal.FactTable)},
 		Run: func(pass *analysis.Pass) (any, error) {
 			return internal.Run(pass, config())
 		},

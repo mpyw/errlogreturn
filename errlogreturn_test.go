@@ -6,10 +6,11 @@ import (
 	"golang.org/x/tools/go/analysis/analysistest"
 
 	"github.com/mpyw/errlogreturn"
+	"github.com/mpyw/errlogreturn/internal/facttest"
 )
 
 func TestAnalyzer(t *testing.T) {
-	analysistest.Run(t, analysistest.TestData(), errlogreturn.Analyzer, "basic", "helpers", "paths", "zerologuse", "zapuse", "logrususe",
+	facttest.Run(t, analysistest.TestData(), errlogreturn.Analyzer, "basic", "helpers", "paths", "zerologuse", "zapuse", "logrususe",
 		"crosspkg", "directives", "generated", "generics", "regress", "recursive", "coverage", "linedirective", "sinkplacement", "wprobe", "r68", "aliaswrites")
 }
 
@@ -18,5 +19,5 @@ func TestSinksFlag(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = errlogreturn.Analyzer.Flags.Set("sinks", "") })
-	analysistest.Run(t, analysistest.TestData(), errlogreturn.Analyzer, "sinkflag")
+	facttest.Run(t, analysistest.TestData(), errlogreturn.Analyzer, "sinkflag")
 }

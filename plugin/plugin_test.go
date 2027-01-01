@@ -7,21 +7,21 @@ import (
 
 	"github.com/golangci/plugin-module-register/register"
 	"golang.org/x/tools/go/analysis"
-	"golang.org/x/tools/go/analysis/analysistest"
 
+	"github.com/mpyw/errlogreturn/internal/facttest"
 	_ "github.com/mpyw/errlogreturn/plugin"
 )
 
 func TestPluginDefaults(t *testing.T) {
 	a := buildAnalyzer(t, nil)
-	analysistest.Run(t, testdata(t), a, "basic", "crosspkg")
+	facttest.Run(t, testdata(t), a, "basic", "crosspkg")
 }
 
 func TestPluginSinks(t *testing.T) {
 	a := buildAnalyzer(t, map[string]any{
 		"sinks": []any{"sinkflag.Report", "(sinkflag.Client).Send", "(*sinkflag.Value).Push", "(sinkflag.Gen[T]).Emit", "(sinkflag.Gen[T]).Put"},
 	})
-	analysistest.Run(t, testdata(t), a, "sinkflag")
+	facttest.Run(t, testdata(t), a, "sinkflag")
 }
 
 func TestPluginRejectsBadSettings(t *testing.T) {
