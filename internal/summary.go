@@ -35,13 +35,10 @@ type summary struct {
 	// everything input i points to.
 	writes [][][]int
 	// begun reports that logs, must and writes are being found or found.
+	// writes may still grow after that.
 	//
 	//declscope:private
 	begun bool
-	// flowed reports that flows and fields are final.
-	//
-	//declscope:private
-	flowed bool
 }
 
 // summaryBook holds every summary computed in the pass.
@@ -50,33 +47,90 @@ type summary struct {
 type summaryBook struct {
 	//declscope:private
 	summaries map[*ssa.Function]*summary
-	// flowsOpen maps each function whose flows may still change to the place
-	// in flowsStack of the oldest function its flows read before that one was
-	// done.
+	// flowsFix and writesFix repeat the functions that read one another's
+	// open flows, and one another's open writes, until they stop changing.
 	//
 	//declscope:private
-	flowsOpen map[*ssa.Function]int
-	// flowsStack holds the functions whose flows are being computed, the
-	// outermost first.
-	//
-	//declscope:private
-	flowsStack []*summaryFrame
+	flowsFix, writesFix summaryFixpoint
 }
 
-// summaryFrame is a function whose flows are being computed.
+// summaryFixpoint finds a may field of every function that one function reads.
+// The functions that read one another's open tables are a cluster, which the
+// oldest of them, its root, computes again until no table of it changes, as
+// Tarjan's algorithm finds a strongly connected component.
+type summaryFixpoint struct {
+	// done holds the functions whose table is final.
+	done map[*ssa.Function]bool
+	// open maps each function whose table may still change to the place in
+	// stack of the oldest function its table read before that one was done.
+	open map[*ssa.Function]int
+	// stack holds the functions whose tables are being computed, the
+	// outermost first.
+	stack []*summaryFrame
+}
+
+// summaryFrame is a function whose table is being computed.
 type summaryFrame struct {
-	// low is the place in flowsStack of the oldest function whose open flows
+	// low is the place in the stack of the oldest function whose open table
 	// this one read, or the most an int holds when it read none.
 	low int
 	// members are the functions done after this one began that read the
-	// open flows of this one or of a function before it.
+	// open table of this one or of a function before it, in the order they
+	// began.
 	members []*ssa.Function
+}
+
+// find makes the table of fn final, or, when a function on the stack is in its
+// cluster, leaves that to the root. pass computes the table of one function
+// from the others as they stand, and reports whether it changed.
+func (x *summaryFixpoint) find(fn *ssa.Function, pass func(*ssa.Function) bool) {
+	if d, open := x.open[fn]; open {
+		top := x.stack[len(x.stack)-1]
+		top.low = min(top.low, d)
+		return
+	}
+	if x.done[fn] {
+		return
+	}
+	if x.open == nil {
+		x.open = make(map[*ssa.Function]int)
+		x.done = make(map[*ssa.Function]bool)
+	}
+	d := len(x.stack)
+	x.open[fn] = d
+	fr := &summaryFrame{low: math.MaxInt}
+	x.stack = append(x.stack, fr)
+	pass(fn)
+	cluster := append([]*ssa.Function{fn}, fr.members...)
+	// A root passes over its whole cluster until a pass changes nothing.
+	for changed := true; fr.low == d && changed; {
+		changed = false
+		for _, m := range cluster {
+			changed = pass(m) || changed
+		}
+	}
+	x.stack = x.stack[:d]
+	if fr.low < d {
+		parent := x.stack[d-1]
+		parent.low = min(parent.low, fr.low)
+		parent.members = append(parent.members, cluster...)
+		for _, m := range cluster {
+			x.open[m] = fr.low
+		}
+		return
+	}
+	for _, m := range cluster {
+		delete(x.open, m)
+		x.done[m] = true
+	}
 }
 
 // summaryEntry is fn's summary, made empty on first use. A call that comes
 // back to a function whose writes are not yet found reads it as writing every
 // pointer it is handed, which leans toward silence: a variable a call may
-// write matches nothing afterwards.
+// write matches nothing afterwards. It reads it as writing nothing below an
+// interface, which most often holds no pointer, and summaryPass adds what the
+// function turns out to write there.
 func (c *checker) summaryEntry(fn *ssa.Function) *summary {
 	if s, ok := c.summaries[fn]; ok {
 		return s
@@ -98,80 +152,56 @@ func (c *checker) summaryEntry(fn *ssa.Function) *summary {
 // summary reduces fn to what a caller needs, computing it on first use.
 //
 // The entry is stored before its logs and writes are filled, so a recursive
-// call reads them as saying nothing yet. That leans toward silence: a
+// call reads the logs as saying nothing yet. That leans toward silence: a
 // recursion can only make a function log less than it does. Its flows are
-// found first, in full (summaryFlows).
+// found first, in full (summaryFlows), and its writes are made full once the
+// functions that call one another are done (summaryPass).
 //
 //declscope:shared
 func (c *checker) summary(fn *ssa.Function) *summary {
 	s := c.summaryEntry(fn)
-	if s.begun {
-		return s
-	}
-	s.begun = true
-	c.summaryFlows(fn)
-	ins := summaryInputs(fn)
-	copy(s.logs, c.summaryLogs(fn, ins))
-	copy(s.writes, c.summaryWrites(fn, ins))
-	s.must = summaryMust(fn, ins)
+	c.writesFix.find(fn, c.summaryPass)
 	return s
+}
+
+// summaryPass fills the summary of fn the first time, and after that adds to
+// its writes what its calls write now. It reports whether writes changed.
+//
+// writes is a may field, so every path that the rule adds, reading the writes
+// that the callees end with, must be in it: swapW(b, a) inside swapW(a, b any)
+// reads what swapW writes below a only once that is found (#68). A later pass
+// only adds paths, which summaryBound bounds, so the repetition ends.
+func (c *checker) summaryPass(fn *ssa.Function) bool {
+	s, ins := c.summaries[fn], summaryInputs(fn)
+	if !s.begun {
+		s.begun = true
+		c.summaryFlows(fn)
+		copy(s.logs, c.summaryLogs(fn, ins))
+		s.writes = c.summaryWrites(fn, ins, nil)
+		s.must = summaryMust(fn, ins)
+		return true
+	}
+	was := s.writes
+	s.writes = c.summaryWrites(fn, ins, was)
+	return !slices.EqualFunc(was, s.writes, func(p, q [][]int) bool {
+		return slices.EqualFunc(p, q, slices.Equal[[]int])
+	})
 }
 
 // summaryFlows fills the flows and fields of fn and returns its summary.
 //
 // flows is a may field, so the table to store is the least one that every
 // return keeps: a return that calls back into a function whose flows are
-// still being found reads a table that may grow. The functions that read one
-// another's open flows are a cluster, which the oldest of them, its root,
-// computes again until no table of it changes, as Tarjan's algorithm finds a
-// strongly connected component. Each pass only adds to flows and to fields,
-// whose paths walkerMaxPath bounds, so the repetition ends. A function read
-// before its cluster is done reads the table as it stands, which leans
-// toward silence; only a summary asked for from inside a flows walk, by a
+// still being found reads a table that may grow. Each pass only adds to flows
+// and to fields, whose paths walkerMaxPath bounds, so the repetition ends. A
+// function read before its cluster is done reads the table as it stands, which
+// leans toward silence; only a summary asked for from inside a flows walk, by a
 // read of memory, can do that.
 //
 //declscope:shared
 func (c *checker) summaryFlows(fn *ssa.Function) *summary {
 	s := c.summaryEntry(fn)
-	if d, open := c.flowsOpen[fn]; open {
-		if n := len(c.flowsStack); n > 0 {
-			c.flowsStack[n-1].low = min(c.flowsStack[n-1].low, d)
-		}
-		return s
-	}
-	if s.flowed {
-		return s
-	}
-	if c.flowsOpen == nil {
-		c.flowsOpen = make(map[*ssa.Function]int)
-	}
-	d := len(c.flowsStack)
-	c.flowsOpen[fn] = d
-	fr := &summaryFrame{low: math.MaxInt}
-	c.flowsStack = append(c.flowsStack, fr)
-	c.summaryReturns(fn)
-	// A root passes over its whole cluster until a pass changes nothing.
-	for changed := true; fr.low == d && changed; {
-		changed = c.summaryReturns(fn)
-		for _, m := range fr.members {
-			changed = c.summaryReturns(m) || changed
-		}
-	}
-	c.flowsStack = c.flowsStack[:d]
-	if fr.low < d {
-		parent := c.flowsStack[d-1]
-		parent.low = min(parent.low, fr.low)
-		parent.members = append(append(parent.members, fn), fr.members...)
-		c.flowsOpen[fn] = fr.low
-		for _, m := range fr.members {
-			c.flowsOpen[m] = fr.low
-		}
-		return s
-	}
-	for _, m := range append(fr.members, fn) {
-		delete(c.flowsOpen, m)
-		c.summaries[m].flowed = true
-	}
+	c.flowsFix.find(fn, c.summaryReturns)
 	return s
 }
 
@@ -250,9 +280,11 @@ func summaryMust(fn *ssa.Function, ins []ssa.Value) []bool {
 
 // summaryWrites finds what fn may write below each input: the paths it stores
 // into, the paths a call it hands the input to writes, and everything below
-// an input passed where the analysis loses it, such as stored in memory.
-func (c *checker) summaryWrites(fn *ssa.Function, ins []ssa.Value) [][][]int {
+// an input passed where the analysis loses it, such as stored in memory. was is
+// what an earlier pass found, which this one adds to, or nil on the first.
+func (c *checker) summaryWrites(fn *ssa.Function, ins []ssa.Value, was [][][]int) [][][]int {
 	out := make([][][]int, len(ins))
+	copy(out, was)
 	pos := make(map[ssa.Value]int, len(ins))
 	for i, in := range ins {
 		if summaryPointer(in) {
@@ -297,11 +329,17 @@ func (c *checker) summaryWrites(fn *ssa.Function, ins []ssa.Value) [][][]int {
 	// add adds the path below root to the input root names: the input
 	// itself, each input a φ-node's edges reach or a call returns, or the
 	// input a variable is a copy of, where the path loads it. seen holds the
-	// φ-nodes being followed, so a cycle of them ends.
+	// φ-nodes being followed, so a cycle of them ends. put adds it to input i.
+	put := func(i int, path []int) {
+		if was != nil {
+			path = summaryBound(out[i], path)
+		}
+		out[i] = summaryAddPath(out[i], path)
+	}
 	var add func(root ssa.Value, path []int, seen []ssa.Value)
 	add = func(root ssa.Value, path []int, seen []ssa.Value) {
 		if i, ok := pos[root]; ok {
-			out[i] = summaryAddPath(out[i], path)
+			put(i, path)
 			return
 		}
 		if phi, ok := root.(*ssa.Phi); ok {
@@ -324,7 +362,7 @@ func (c *checker) summaryWrites(fn *ssa.Function, ins []ssa.Value) [][][]int {
 			return
 		}
 		if i, ok := alias[root]; ok && len(path) > 0 && path[0] == store.Deref {
-			out[i] = summaryAddPath(out[i], path[1:])
+			put(i, path[1:])
 		}
 	}
 	idx := c.walkerIndex(fn)
@@ -459,6 +497,28 @@ func summaryAddPath(paths [][]int, path []int) [][]int {
 		return [][]int{{}}
 	}
 	return append(kept, append([]int{}, path...))
+}
+
+// summaryBound cuts a path that a repeated pass finds, so that a recursion that
+// steps down, as rec(e.(*T).next) does, ends. No read is longer than
+// walkerMaxPath, so the rest of a longer path tells nothing apart. Once paths is
+// full, the path is cut to the longest one that holds a path already there, which
+// it then replaces: the empty one at worst, which is everything. Giving up on
+// the whole input at once would lose what the function leaves alone at the first
+// levels.
+func summaryBound(paths [][]int, path []int) []int {
+	if slices.ContainsFunc(paths, func(p []int) bool { return summaryPrefix(p, path) }) {
+		return path
+	}
+	path = path[:min(len(path), walkerMaxPath)]
+	if len(paths) < summaryMaxPaths {
+		return path
+	}
+	n := len(path)
+	for !slices.ContainsFunc(paths, func(p []int) bool { return summaryPrefix(path[:n], p) }) {
+		n--
+	}
+	return path[:n]
 }
 
 // summaryPrefix reports whether p is a prefix of q.

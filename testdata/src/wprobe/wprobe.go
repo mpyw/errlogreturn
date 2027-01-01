@@ -227,18 +227,37 @@ func downCaller() error {
 	return t.next.next.err
 }
 
-func downKeptCaller() error {
+func downKeptCaller(n *N) error { // want downKeptCaller:`^carries p0\.3\.\*\.1→r0, writes p0\.0, writes p0\.3\.\*\.0`
+	log.Println(n.next.kept) // want `error is logged here`
+	downW(n)
+	return n.next.kept
+}
+
+// the same with a node of its own: a write through a pointer held in memory may
+// reach any variable whose address was stored, so the report is given up, as it
+// is for a helper that writes n.next.err with no recursion.
+func downOwnCaller() error {
 	var t N
 	t.next = &N{kept: do()}
-	log.Println(t.next.kept) // want `error is logged here`
+	log.Println(t.next.kept)
 	downW(&t)
 	return t.next.kept
 }
 
+func stepW(n *N) { n.next.err = nil } // want stepW:`^writes p0\.3\.\*\.0$`
+
+func stepOwnCaller() error {
+	var t N
+	t.next = &N{kept: do()}
+	log.Println(t.next.kept)
+	stepW(&t)
+	return t.next.kept
+}
+
 // one that writes two fields reaches more paths than summaryMaxPaths keeps, and
-// is taken to write everything below the pointer it steps to, as a recursion on
-// a *N is. What it writes at the first level stays apart.
-func down2W(a any) { // want down2W:`^writes p0\.0, writes p0\.2, writes p0\.3\.\*$`
+// is taken to write everything below the third pointer it steps to. What it
+// leaves alone above that stays apart.
+func down2W(a any) { // want down2W:`^writes p0\.0, writes p0\.2, writes p0\.3\.\*\.0, writes p0\.3\.\*\.2, writes p0\.3\.\*\.3\.\*\.0, writes p0\.3\.\*\.3\.\*\.2, writes p0\.3\.\*\.3\.\*\.3\.\*$`
 	n := a.(*N)
 	n.err = nil
 	n.tag = nil
@@ -255,12 +274,10 @@ func down2Caller() error {
 	return t.next.next.err
 }
 
-func down2KeptCaller() error {
-	var t N
-	t.kept = do()
-	log.Println(t.kept) // want `error is logged here`
-	down2W(&t)
-	return t.kept
+func down2KeptCaller(n *N) error { // want down2KeptCaller:`^carries p0\.3\.\*\.1→r0, writes p0\.0`
+	log.Println(n.next.kept) // want `error is logged here`
+	down2W(n)
+	return n.next.kept
 }
 
 // accessor result.

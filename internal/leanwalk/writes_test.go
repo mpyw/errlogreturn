@@ -286,6 +286,7 @@ type writesAnswer struct {
 	WellFormed bool               `json:"wellFormed"`
 	Why        string             `json:"why"`
 	Fix        bool               `json:"fix"`
+	OnceFix    bool               `json:"onceFix"`
 	Funcs      []writesAnswerFunc `json:"funcs"`
 }
 
@@ -370,6 +371,9 @@ func writesAsk(t *testing.T, clusters []*writesCluster) {
 		}
 		if !c.answer.WellFormed {
 			t.Fatalf("%s: the model finds the extracted cluster malformed: %s\n%s", c.writers[0].name, c.answer.Why, writesDescribe(c))
+		}
+		if !c.answer.Fix {
+			t.Errorf("%s: the stored table is not closed under the rule, so stored_sound does not apply\n%s", c.writers[0].name, writesDescribe(c))
 		}
 		if len(c.answer.Funcs) != len(c.writers) {
 			t.Fatalf("%s: the model answered for %d of %d writers", c.writers[0].name, len(c.answer.Funcs), len(c.writers))
@@ -609,9 +613,8 @@ var writesFloorMins = map[string]int{
 	"writers that call themselves":     500,
 	"writers that call another writer": 550,
 	// Where the proof applies, and the worlds where the analyzer misses a write (#68).
-	"clusters whose stored table is closed":                                600,
 	"writers that stored_sound covers":                                     600,
-	"clusters whose stored table is not closed (iface_miss)":               25,
+	"clusters whose first pass alone is not closed":                        25,
 	"writers with a φ-node of pointers":                                    700,
 	"writers with a variable stored two values (alias_miss, cursor_miss)":  190,
 	"writers with an interface stored in a local struct (ifaceStore_miss)": 100,
@@ -619,10 +622,8 @@ var writesFloorMins = map[string]int{
 
 // addWrites counts the shapes of one cluster.
 func (f floorCounts) addWrites(c *writesCluster) {
-	if c.answer.Fix {
-		f["clusters whose stored table is closed"]++
-	} else {
-		f["clusters whose stored table is not closed (iface_miss)"]++
+	if !c.answer.OnceFix {
+		f["clusters whose first pass alone is not closed"]++
 	}
 	for _, w := range c.writers {
 		if !w.model.NoPhi {
@@ -634,7 +635,7 @@ func (f floorCounts) addWrites(c *writesCluster) {
 		if !w.model.IfaceOk {
 			f["writers with an interface stored in a local struct (ifaceStore_miss)"]++
 		}
-		if w.model.Sound && c.answer.Fix {
+		if w.model.Sound {
 			f["writers that stored_sound covers"]++
 		}
 		if slices.Contains(w.callees, w.number) {

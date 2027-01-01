@@ -30,11 +30,10 @@ that the function stores in memory it did not allocate and loads back, which the
 access path. The analyzer follows a pointer that a function of the package returns, and an `append` to a slice
 cut short (#68). It misses a write through any other returned pointer.
 
-Four worlds state where the analyzer is still not sound (#68), and that the hypotheses of the proof
+Three worlds state where the analyzer is still not sound (#68), and that the hypotheses of the proof
 are needed: a variable
 that holds one input and then another (`alias_miss`), a cursor stored a pointer it loads
-(`cursor_miss`), a call back into a function being summarized that hands it an interface
-(`iface_miss`), and an interface stored in a local struct and written through after a load
+(`cursor_miss`), and an interface stored in a local struct and written through after a load
 (`ifaceStore_miss`). `writes_sound` assumes that a variable that holds an input is stored nothing
 else (`aliasOkB`), that an interface is stored in local memory only as the whole of a variable that
 holds it (`ifaceOkB`), and that no edge of a φ-node is rooted at a φ-node or local memory
@@ -241,11 +240,32 @@ def addPath (ps : List Path) (p : Path) : List Path :=
 def Writer.writesBy (F : Writer) (v : Nat → Nat → List Path) (j : Nat) : List Path :=
   (F.contribs v j).foldl addPath []
 
+/-- `walkerMaxPath`: no read of memory has a longer path. -/
+def walkerMaxPath : Nat := 8
+
+/-- `summaryBound`: a path that a repeated pass finds, cut to `walkerMaxPath` steps, and once the
+table is full, to the longest path that is a prefix of one already there. -/
+def boundPath (ps : List Path) (p : Path) : Path :=
+  if ps.any (·.isPrefixOf p) then p
+  else
+    let q := p.take walkerMaxPath
+    if ps.length < summaryMaxPaths then q
+    else
+      (((List.range q.length).reverse.map fun n => q.take (n + 1)).find? fun r =>
+        ps.any (r.isPrefixOf ·)).getD q
+
+/-- A pass of `summaryWrites` after the first: what input `j` has, and what the rule adds to it, reading
+the callees' writes from `v`. -/
+def Writer.growBy (F : Writer) (v : Nat → Nat → List Path) (j : Nat) (was : List Path) : List Path :=
+  (F.contribs v j).foldl (fun ps c => addPath ps (boundPath ps c)) was
+
 /-! ## The order the analyzer meets the writers in
 
 `checker.summary` stores the entry of a function before it fills it in, and the entry says that the
 function writes everything below each input that is a pointer and not an interface. A call that
-comes back to a function being summarized reads that. -/
+comes back to a function being summarized reads that. The functions that call one another are a
+cluster, and the first of them to be met repeats the pass over all of them until no table changes, so
+that a call reads what its callee writes below an interface too. -/
 
 /-- The callees of a writer, in the order its calls are met (`summaryLogs` asks for them, before
 `summaryWrites` reads them). -/
@@ -262,6 +282,9 @@ def WMemo.get? (m : WMemo) (g : Nat) : Option (List (List Path)) := (m.find? (·
 def WMemo.add (m : WMemo) (g : Nat) (w : List (List Path)) : WMemo :=
   if (m.get? g).isSome then m else m ++ [(g, w)]
 
+def WMemo.set (m : WMemo) (g : Nat) (w : List (List Path)) : WMemo :=
+  m.map fun e => if e.1 == g then (g, w) else e
+
 /-- The entry of a function being summarized: everything below an input that is a pointer, and
 nothing below an interface. -/
 def WSys.inProgress (S : WSys) (h k : Nat) : List Path :=
@@ -269,15 +292,46 @@ def WSys.inProgress (S : WSys) (h k : Nat) : List Path :=
   | some F => if F.ifaces.getD k false then [] else [[]]
   | none => []
 
-/-- What a writer reads of input `k` of `h`: its summary when that is complete, and the entry
-being summarized otherwise. -/
+/-- What a writer reads of input `k` of `h`: its table when a pass has filled it, and the entry
+otherwise. -/
 def WSys.view (S : WSys) (m : WMemo) (h k : Nat) : List Path :=
   match m.get? h with
   | some w => w.getD k []
   | none => S.inProgress h k
 
-/-- `checker.summary` for `writes`. -/
-def WSys.summarize (S : WSys) : Nat → List Nat → WMemo → Nat → WMemo
+def WSys.asksOf (S : WSys) (g : Nat) : List Nat := (S[g]?.map Writer.asks).getD []
+
+/-- The writers that a call of `g` may reach. -/
+def WSys.reach (S : WSys) (g : Nat) : List Nat :=
+  (List.range S.length).foldl (fun r _ => (r ++ r.flatMap S.asksOf).eraseDups) (S.asksOf g)
+
+/-- `g` and `h` call one another, through others or not. -/
+def WSys.mutual (S : WSys) (g h : Nat) : Bool := (S.reach g).contains h && (S.reach h).contains g
+
+/-- `seen` and the writers that `g` reaches, in the order the analyzer begins them. -/
+def WSys.begins (S : WSys) : Nat → List Nat → Nat → List Nat
+  | 0, seen, _ => seen
+  | fuel + 1, seen, g =>
+    if seen.contains g then seen
+    else (S.asksOf g).foldl (fun s h => S.begins fuel s h) (seen ++ [g])
+
+/-- A pass over the cluster `gs`, each writer reading the tables as they stand. -/
+def WSys.pass (S : WSys) (gs : List Nat) (m : WMemo) : WMemo :=
+  gs.foldl (fun m g =>
+    match S[g]?, m.get? g with
+    | some F, some w => m.set g (w.zipIdx.map fun pj => F.growBy (S.view m) pj.2 pj.1)
+    | _, _ => m) m
+
+/-- `summaryFixpoint.find` at the root of a cluster: passes until one changes nothing, `n` at most. -/
+def WSys.repeatPass (S : WSys) (gs : List Nat) : Nat → WMemo → WMemo
+  | 0, m => m
+  | n + 1, m =>
+    let m' := S.pass gs m
+    if m' == m then m else S.repeatPass gs n m'
+
+/-- `checker.summary` for `writes`, with `n` passes at most after the first. The root of a cluster
+repeats it in the order its writers began. -/
+def WSys.summarize (S : WSys) (n : Nat) : Nat → List Nat → WMemo → Nat → WMemo
   | 0, _, m, _ => m
   | fuel + 1, stack, m, g =>
     if (m.get? g).isSome || stack.contains g then m
@@ -285,26 +339,36 @@ def WSys.summarize (S : WSys) : Nat → List Nat → WMemo → Nat → WMemo
       match S[g]? with
       | none => m
       | some F =>
-        let m1 := F.asks.foldl (fun m h => S.summarize fuel (g :: stack) m h) m
-        m1.add g ((List.range F.inputs.length).map fun j => F.writesBy (S.view m1) j)
+        let m1 := F.asks.foldl (fun m h => S.summarize n fuel (g :: stack) m h) m
+        let m2 := m1.add g ((List.range F.inputs.length).map fun j => F.writesBy (S.view m1) j)
+        if stack.any (S.mutual g) then m2
+        else S.repeatPass ((S.begins (S.length + 1) [] g).filter (S.mutual g)) n m2
 
 /-- `Run`: the writers in source order. -/
-def WSys.analyze (S : WSys) : WMemo :=
-  (List.range S.length).foldl (fun m g => S.summarize (S.length + 1) [] m g) []
+def WSys.analyzeBy (S : WSys) (n : Nat) : WMemo :=
+  (List.range S.length).foldl (fun m g => S.summarize n (S.length + 1) [] m g) []
+
+def WMemo.table (m : WMemo) (g j : Nat) : List Path := ((m.get? g).bind (·[j]?)).getD []
+
+/-- The passes that the model makes at most. The analyzer has no bound, and `writesFixB` fails where
+this one is too small. -/
+def maxPasses : Nat := 256
 
 /-- The table the analyzer stores. -/
-def WSys.stored (S : WSys) (g j : Nat) : List Path :=
-  ((S.analyze.get? g).bind (·[j]?)).getD []
+def WSys.stored (S : WSys) : Nat → Nat → List Path := (S.analyzeBy maxPasses).table
 
-/-- The stored table is closed under the rule: every path that the rule adds, reading the stored
-table, has a prefix in it. -/
-def WSys.writesFixB (S : WSys) : Bool :=
+/-- The table `t` is closed under the rule: every path that the rule adds, reading `t`, has a prefix
+in it. -/
+def WSys.closedB (S : WSys) (t : Nat → Nat → List Path) : Bool :=
   (List.range S.length).all fun g =>
     match S[g]? with
     | none => true
     | some F =>
       (List.range F.inputs.length).all fun j =>
-        (F.contribs S.stored j).all fun c => (S.stored g j).any (·.isPrefixOf c)
+        (F.contribs t j).all fun c => (t g j).any (·.isPrefixOf c)
+
+/-- The stored table is closed under the rule. -/
+def WSys.writesFixB (S : WSys) : Bool := S.closedB S.stored
 
 /-! ## The checks
 
@@ -1027,38 +1091,6 @@ theorem cursor_miss :
             (.loadVar (a := 2) (b := 2) (v := 1) (by simp [cursorW]) (.alloc (by simp [cursorW]))
               (by simp [cursorW]) (.alloc (by simp [cursorW])) (.input rfl)))
           (by intro y h; cases h)))⟩
-
-/-- `func swapW(a, b any) { if c() { swapW(b, a); return }; a.(*T).err = nil }` -/
-def swapW : Writer where
-  body := [.call 0 [2, 1], .cast 3 1, .field 4 3 0, .store 4 none]
-  inputs := [1, 2]
-  ifaces := [true, true]
-
-def swapWWorld : WSys := [swapW]
-
-/-- The same function with pointer inputs: `func swapP(a, b *T)`. -/
-def swapP : Writer := { swapW with ifaces := [false, false] }
-
-def swapPWWorld : WSys := [swapP]
-
-/-- The run of `swapW` that writes `a.err` itself. -/
-private theorem swap_writes_a : swapWWorld.RealWriteD 0 0 0 [0] :=
-  ⟨swapW, rfl, 4, none, by simp [swapW],
-    .field (a := 3) (f := 0) (by simp [swapW]) (.cast (a := 1) (by simp [swapW]) (.input rfl))⟩
-
-/-- **A call back into a function being summarized writes nothing below an interface.** The
-entry that `checker.summary` stores first writes everything below a pointer and nothing below an
-interface. `swapW` calls itself with its inputs swapped, and reads that entry, so its summary has
-`a.err` and not `b.err`, which the run through the call writes. The checks of the proof hold, and
-the stored table is not closed, so `stored_sound` does not apply. With pointer inputs, the entry
-writes everything, and the stored table is closed. -/
-theorem iface_miss :
-    swapW.wfB = true ∧ swapW.soundB = true ∧ swapWWorld.RealWriteD 1 0 1 [0] ∧
-    swapWWorld.stored 0 0 = [[0]] ∧ swapWWorld.stored 0 1 = [] ∧ swapWWorld.writesFixB = false ∧
-    swapPWWorld.stored 0 1 = [[]] ∧ swapPWWorld.writesFixB = true := by
-  refine ⟨by decide, by decide, ?_, by decide, by decide, by decide, by decide, by decide⟩
-  exact ⟨swapW, rfl, Or.inr ⟨0, [2, 1], 0, 2, [], [0], by simp [swapW], rfl, .input rfl,
-    swap_writes_a, rfl⟩⟩
 
 /-- `func ifStoreW(e any) { var s struct{ v any }; s.v = e; s.v.(*T).err = nil }` -/
 def ifStoreW : Writer where

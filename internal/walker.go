@@ -676,6 +676,8 @@ func (w *walker) entry(root ssa.Value, path []int, at ssa.Instruction) {
 }
 
 // walkerMaxPath bounds the path of a memory read.
+//
+//declscope:shared
 const walkerMaxPath = 8
 
 // input records memory below an input that no write in the function reached:

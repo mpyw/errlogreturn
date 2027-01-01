@@ -19,7 +19,6 @@ import ErrLogReturn
 #print axioms ErrLogReturn.foldl_count_ge
 #print axioms ErrLogReturn.fresh_new
 #print axioms ErrLogReturn.head_cons
-#print axioms ErrLogReturn.iface_miss
 #print axioms ErrLogReturn.ifaceStore_miss
 #print axioms ErrLogReturn.Matches.append
 #print axioms ErrLogReturn.Matches.refl

@@ -18,7 +18,9 @@ needs, and `carriesSound` that no log reads a call result that the must rule cou
 `writes` takes the `funcs` of a system of writers, each a `body` of memory instructions, its
 `inputs` and which of them are `ifaces`. It answers, for each input of each, the paths that the
 analyzer's summary says the writer may write (`WSys.stored`), and which parts of the rule add a path
-(`kinds`). `fix` says that the stored table is closed under the rule, `sound` gives the check
+(`kinds`). `fix` says that the stored table is closed under the rule, and `onceFix` that the table
+of the first passes alone is, which no call back into a writer being summarized then made wrong
+(#68). `sound` gives the check
 of `Writer.soundB` for each writer, which `WSys.stored_sound` needs with `fix`, and `noPhi`,
 `aliasOk` and `ifaceOk` give parts of it, which the test counts.
 
@@ -259,9 +261,12 @@ def writes (j : Json) : Except String Json := do
   | some (i, why) =>
     return Json.mkObj [("wellFormed", toJson false), ("why", toJson s!"writer {i}: {why}")]
   | none =>
+    -- `WSys.stored` and `WSys.writesFixB`, with the table found once.
+    let stored := (S.analyzeBy maxPasses).table
     return Json.mkObj [
       ("wellFormed", toJson true),
-      ("fix", toJson S.writesFixB),
+      ("fix", toJson (S.closedB stored)),
+      ("onceFix", toJson (S.closedB (S.analyzeBy 0).table)),
       ("funcs", toJson ((List.range S.length).map fun g =>
         match S[g]? with
         | none => Json.null
@@ -272,18 +277,18 @@ def writes (j : Json) : Except String Json := do
             ("aliasOk", toJson F.aliasOkB),
             ("ifaceOk", toJson F.ifaceOkB),
             ("sound", toJson F.soundB),
-            ("writes", toJson ((List.range F.inputs.length).map fun k => S.stored g k)),
+            ("writes", toJson ((List.range F.inputs.length).map fun k => stored g k)),
             ("kinds", toJson ((List.range F.inputs.length).map fun k =>
               -- A path the rule adds reading either entry a callee may have had when it was
               -- read: complete, or being summarized. With no empty path among them, a table
               -- that is the empty path alone is the bound of summaryMaxPaths.
-              let all := F.contribs (fun h k => S.inProgress h k ++ S.stored h k) k
+              let all := F.contribs (fun h k => S.inProgress h k ++ stored h k) k
               Json.mkObj [
                 ("rooted", toJson !(F.rootedPart k).isEmpty),
                 ("alias", toJson !(F.aliasPart k).isEmpty),
                 ("lose", toJson !(lose k).isEmpty),
-                ("call", toJson (F.scanPart S.stored k != lose k)),
-                ("collapsed", toJson (S.stored g k == [[]] && !all.contains []))]))]))]
+                ("call", toJson (F.scanPart stored k != lose k)),
+                ("collapsed", toJson (stored g k == [[]] && !all.contains []))]))]))]
 
 def handle (line : String) : Json :=
   match (do
