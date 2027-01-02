@@ -9,7 +9,7 @@ Check: go test -tags leanmodel -count=1 -run TestWritesAgreesWithLean ./internal
 diff --git a/internal/summary.go b/internal/summary.go
 --- a/internal/summary.go
 +++ b/internal/summary.go
-@@ -516,7 +516,7 @@ func summaryAddField(fields []FactFieldFlow, ff FactFieldFlow) ([]FactFieldFlow,
+@@ -521,7 +521,7 @@ func summaryAddField(fields []FactFieldFlow, ff FactFieldFlow) ([]FactFieldFlow,
  
  // summaryMaxPaths bounds the paths kept for one input. Past it, the input is
  // taken to be written everywhere.
@@ -17,4 +17,4 @@ diff --git a/internal/summary.go b/internal/summary.go
 +const summaryMaxPaths = 16
  
  // summaryMaxSteps bounds the values followed for one write. The ways back to
- // the inputs double with each if c { p = p.next } or p = p.With(x) in a row.
+ // the inputs double with each if c { p = p.next } or if c { p, q = q, p } in a row.

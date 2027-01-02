@@ -150,8 +150,9 @@ func (b *stepBuilder) with() *stepBuilder { // want with:`^carries p0→r0$`
 	return b
 }
 
-// Many calls in a row that return their receiver at two places.
-func stepBuildW(t *stepBuilder) { // want stepBuildW:`^writes p0$`
+// Many calls in a row that return their receiver at two places. They
+// name it once, so the walk does not double.
+func stepBuildW(t *stepBuilder) { // want stepBuildW:`^writes p0\.0$`
 	t = t.with()
 	t = t.with()
 	t = t.with()
@@ -253,4 +254,546 @@ func stepReadOnlyCaller() error {
 	log.Println(b.err) // want `error is logged here`
 	stepReadOnly(b)
 	return b.err
+}
+
+// Many optional swaps in a row, past the limit of the walk.
+func stepSwapW(p, q *stepBuilder) { // want stepSwapW:`^writes p0, writes p1$`
+	if c() {
+		p, q = q, p
+	}
+	if c() {
+		p, q = q, p
+	}
+	if c() {
+		p, q = q, p
+	}
+	if c() {
+		p, q = q, p
+	}
+	if c() {
+		p, q = q, p
+	}
+	if c() {
+		p, q = q, p
+	}
+	if c() {
+		p, q = q, p
+	}
+	if c() {
+		p, q = q, p
+	}
+	if c() {
+		p, q = q, p
+	}
+	if c() {
+		p, q = q, p
+	}
+	if c() {
+		p, q = q, p
+	}
+	if c() {
+		p, q = q, p
+	}
+	if c() {
+		p, q = q, p
+	}
+	if c() {
+		p, q = q, p
+	}
+	if c() {
+		p, q = q, p
+	}
+	if c() {
+		p, q = q, p
+	}
+	if c() {
+		p, q = q, p
+	}
+	if c() {
+		p, q = q, p
+	}
+	if c() {
+		p, q = q, p
+	}
+	if c() {
+		p, q = q, p
+	}
+	if c() {
+		p, q = q, p
+	}
+	if c() {
+		p, q = q, p
+	}
+	if c() {
+		p, q = q, p
+	}
+	if c() {
+		p, q = q, p
+	}
+	if c() {
+		p, q = q, p
+	}
+	if c() {
+		p, q = q, p
+	}
+	if c() {
+		p, q = q, p
+	}
+	if c() {
+		p, q = q, p
+	}
+	if c() {
+		p, q = q, p
+	}
+	if c() {
+		p, q = q, p
+	}
+	if c() {
+		p, q = q, p
+	}
+	if c() {
+		p, q = q, p
+	}
+	if c() {
+		p, q = q, p
+	}
+	if c() {
+		p, q = q, p
+	}
+	if c() {
+		p, q = q, p
+	}
+	if c() {
+		p, q = q, p
+	}
+	if c() {
+		p, q = q, p
+	}
+	if c() {
+		p, q = q, p
+	}
+	if c() {
+		p, q = q, p
+	}
+	if c() {
+		p, q = q, p
+	}
+	p.err = nil
+}
+
+func stepSwapCaller() error {
+	b := &stepBuilder{}
+	b.err = do()
+	log.Println(b.err)
+	stepSwapW(&stepBuilder{}, b)
+	return b.err
+}
+
+// The write is through a captured variable.
+func stepCaptureW(p *stepBuilder) { // want stepCaptureW:`^writes p0$`
+	func() {
+		q := p
+		if c() {
+			q = q.with()
+		}
+		if c() {
+			q = q.with()
+		}
+		if c() {
+			q = q.with()
+		}
+		if c() {
+			q = q.with()
+		}
+		if c() {
+			q = q.with()
+		}
+		if c() {
+			q = q.with()
+		}
+		if c() {
+			q = q.with()
+		}
+		if c() {
+			q = q.with()
+		}
+		if c() {
+			q = q.with()
+		}
+		if c() {
+			q = q.with()
+		}
+		if c() {
+			q = q.with()
+		}
+		if c() {
+			q = q.with()
+		}
+		if c() {
+			q = q.with()
+		}
+		if c() {
+			q = q.with()
+		}
+		if c() {
+			q = q.with()
+		}
+		if c() {
+			q = q.with()
+		}
+		if c() {
+			q = q.with()
+		}
+		if c() {
+			q = q.with()
+		}
+		if c() {
+			q = q.with()
+		}
+		if c() {
+			q = q.with()
+		}
+		if c() {
+			q = q.with()
+		}
+		if c() {
+			q = q.with()
+		}
+		if c() {
+			q = q.with()
+		}
+		if c() {
+			q = q.with()
+		}
+		if c() {
+			q = q.with()
+		}
+		if c() {
+			q = q.with()
+		}
+		if c() {
+			q = q.with()
+		}
+		if c() {
+			q = q.with()
+		}
+		if c() {
+			q = q.with()
+		}
+		if c() {
+			q = q.with()
+		}
+		if c() {
+			q = q.with()
+		}
+		if c() {
+			q = q.with()
+		}
+		if c() {
+			q = q.with()
+		}
+		if c() {
+			q = q.with()
+		}
+		if c() {
+			q = q.with()
+		}
+		if c() {
+			q = q.with()
+		}
+		if c() {
+			q = q.with()
+		}
+		if c() {
+			q = q.with()
+		}
+		if c() {
+			q = q.with()
+		}
+		if c() {
+			q = q.with()
+		}
+		q.err = nil
+	}()
+}
+
+func stepCaptureCaller() error {
+	b := &stepBuilder{}
+	b.err = do()
+	log.Println(b.err)
+	stepCaptureW(b)
+	return b.err
+}
+
+// The write is below a pointer to a variable.
+func stepCellW(pp **stepBuilder) { // want stepCellW:`^writes p0\.\*$`
+	q := *pp
+	if c() {
+		q = q.with()
+	}
+	if c() {
+		q = q.with()
+	}
+	if c() {
+		q = q.with()
+	}
+	if c() {
+		q = q.with()
+	}
+	if c() {
+		q = q.with()
+	}
+	if c() {
+		q = q.with()
+	}
+	if c() {
+		q = q.with()
+	}
+	if c() {
+		q = q.with()
+	}
+	if c() {
+		q = q.with()
+	}
+	if c() {
+		q = q.with()
+	}
+	if c() {
+		q = q.with()
+	}
+	if c() {
+		q = q.with()
+	}
+	if c() {
+		q = q.with()
+	}
+	if c() {
+		q = q.with()
+	}
+	if c() {
+		q = q.with()
+	}
+	if c() {
+		q = q.with()
+	}
+	if c() {
+		q = q.with()
+	}
+	if c() {
+		q = q.with()
+	}
+	if c() {
+		q = q.with()
+	}
+	if c() {
+		q = q.with()
+	}
+	if c() {
+		q = q.with()
+	}
+	if c() {
+		q = q.with()
+	}
+	if c() {
+		q = q.with()
+	}
+	if c() {
+		q = q.with()
+	}
+	if c() {
+		q = q.with()
+	}
+	if c() {
+		q = q.with()
+	}
+	if c() {
+		q = q.with()
+	}
+	if c() {
+		q = q.with()
+	}
+	if c() {
+		q = q.with()
+	}
+	if c() {
+		q = q.with()
+	}
+	if c() {
+		q = q.with()
+	}
+	if c() {
+		q = q.with()
+	}
+	if c() {
+		q = q.with()
+	}
+	if c() {
+		q = q.with()
+	}
+	if c() {
+		q = q.with()
+	}
+	if c() {
+		q = q.with()
+	}
+	if c() {
+		q = q.with()
+	}
+	if c() {
+		q = q.with()
+	}
+	if c() {
+		q = q.with()
+	}
+	if c() {
+		q = q.with()
+	}
+	q.err = nil
+}
+
+func stepCellCaller() error {
+	b := &stepBuilder{}
+	b.err = do()
+	log.Println(b.err)
+	l := b
+	stepCellW(&l)
+	return b.err
+}
+
+type stepList []error
+
+func (l *stepList) with() *stepList { // want with:`^carries p0→r0$`
+	return l
+}
+
+// The write is to the variable itself.
+func stepListW(l *stepList) { // want stepListW:`^writes p0, writes p0\.\*$`
+	if c() {
+		l = l.with()
+	}
+	if c() {
+		l = l.with()
+	}
+	if c() {
+		l = l.with()
+	}
+	if c() {
+		l = l.with()
+	}
+	if c() {
+		l = l.with()
+	}
+	if c() {
+		l = l.with()
+	}
+	if c() {
+		l = l.with()
+	}
+	if c() {
+		l = l.with()
+	}
+	if c() {
+		l = l.with()
+	}
+	if c() {
+		l = l.with()
+	}
+	if c() {
+		l = l.with()
+	}
+	if c() {
+		l = l.with()
+	}
+	if c() {
+		l = l.with()
+	}
+	if c() {
+		l = l.with()
+	}
+	if c() {
+		l = l.with()
+	}
+	if c() {
+		l = l.with()
+	}
+	if c() {
+		l = l.with()
+	}
+	if c() {
+		l = l.with()
+	}
+	if c() {
+		l = l.with()
+	}
+	if c() {
+		l = l.with()
+	}
+	if c() {
+		l = l.with()
+	}
+	if c() {
+		l = l.with()
+	}
+	if c() {
+		l = l.with()
+	}
+	if c() {
+		l = l.with()
+	}
+	if c() {
+		l = l.with()
+	}
+	if c() {
+		l = l.with()
+	}
+	if c() {
+		l = l.with()
+	}
+	if c() {
+		l = l.with()
+	}
+	if c() {
+		l = l.with()
+	}
+	if c() {
+		l = l.with()
+	}
+	if c() {
+		l = l.with()
+	}
+	if c() {
+		l = l.with()
+	}
+	if c() {
+		l = l.with()
+	}
+	if c() {
+		l = l.with()
+	}
+	if c() {
+		l = l.with()
+	}
+	if c() {
+		l = l.with()
+	}
+	if c() {
+		l = l.with()
+	}
+	if c() {
+		l = l.with()
+	}
+	if c() {
+		l = l.with()
+	}
+	if c() {
+		l = l.with()
+	}
+	*l = nil
+}
+
+func stepListCaller() stepList {
+	l := stepList{do()}
+	log.Println(l[0])
+	stepListW(&l)
+	return l
 }

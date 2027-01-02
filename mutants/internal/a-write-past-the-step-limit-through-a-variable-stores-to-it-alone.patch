@@ -1,0 +1,20 @@
+a write past the step limit through a variable stores to it alone
+
+The empty path of a captured variable is a store to the variable, which the enclosing function
+drops. A write to what it points to needs a path of its own (stepCaptureCaller and stepCellCaller in
+testdata/src/wprobe).
+
+Check: go test -count=1 -run '^TestAnalyzer$' .
+
+diff --git a/internal/summary.go b/internal/summary.go
+--- a/internal/summary.go
++++ b/internal/summary.go
+@@ -540,7 +540,7 @@ func summaryEverywhere(in ssa.Value, cell bool) [][]int {
+ 			if cell {
+ 				return [][]int{{}, {store.Deref}}
+ 			}
+-			return [][]int{{store.Deref}}
++			return [][]int{{}}
+ 		}
+ 	}
+ 	return [][]int{{}}
