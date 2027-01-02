@@ -297,9 +297,14 @@ func (c *checker) summaryWrites(fn *ssa.Function, ins []ssa.Value) [][][]int {
 	// add adds the path below root to the input root names: the input
 	// itself, each input a φ-node's edges reach or a call returns, or the
 	// input a variable is a copy of, where the path loads it. seen holds the
-	// φ-nodes being followed, so a cycle of them ends.
+	// φ-nodes being followed, so a cycle of them ends. steps counts the calls,
+	// which end past summaryMaxSteps.
+	steps := 0
 	var add func(root ssa.Value, path []int, seen []ssa.Value)
 	add = func(root ssa.Value, path []int, seen []ssa.Value) {
+		if steps++; steps > summaryMaxSteps {
+			return
+		}
 		if i, ok := pos[root]; ok {
 			out[i] = summaryAddPath(out[i], path)
 			return
@@ -342,15 +347,58 @@ func (c *checker) summaryWrites(fn *ssa.Function, ins []ssa.Value) [][][]int {
 			out[i] = summaryAddPath(out[i], path[1:])
 		}
 	}
+	// addAll takes each input that add could reach from root to be written
+	// everywhere. It enters each value once, as it reads no path.
+	var addAll func(root ssa.Value, seen map[ssa.Value]bool)
+	addAll = func(root ssa.Value, seen map[ssa.Value]bool) {
+		if seen[root] {
+			return
+		}
+		seen[root] = true
+		i, ok := pos[root]
+		if !ok {
+			i, ok = alias[root]
+		}
+		if ok {
+			out[i] = [][]int{{}}
+			return
+		}
+		if phi, ok := root.(*ssa.Phi); ok {
+			for _, e := range phi.Edges {
+				r, _ := store.Locate(typeutil.Unbox(e))
+				addAll(r, seen)
+			}
+			return
+		}
+		if call, idx, ok := summaryCallResult(root); ok {
+			for _, w := range summaryPointsTo(call, idx) {
+				if r, _ := store.LocateArg(w.Val); r != nil {
+					addAll(r, seen)
+				}
+			}
+			return
+		}
+		if x, ok := summaryAsserted(root); ok {
+			r, _ := store.Locate(x)
+			addAll(r, seen)
+		}
+	}
+	write := func(root ssa.Value, path []int) {
+		steps = 0
+		add(root, path, nil)
+		if steps > summaryMaxSteps {
+			addAll(root, map[ssa.Value]bool{})
+		}
+	}
 	idx := c.walkerIndex(fn)
 	for _, root := range slices.Concat(ins, locals) {
 		for _, w := range idx.Rooted(root) {
-			add(root, w.Path, nil)
+			write(root, w.Path)
 		}
 	}
 	hit := func(v ssa.Value, rel []int) {
 		if r, base := store.LocateArg(v); r != nil {
-			add(r, store.Join(base, rel), nil)
+			write(r, store.Join(base, rel))
 		}
 	}
 	// An interface is not a pointer the function can lose by storing it:
@@ -469,6 +517,12 @@ func summaryAddField(fields []FactFieldFlow, ff FactFieldFlow) ([]FactFieldFlow,
 // summaryMaxPaths bounds the paths kept for one input. Past it, the input is
 // taken to be written everywhere.
 const summaryMaxPaths = 8
+
+// summaryMaxSteps bounds the values followed for one write. The ways back to
+// the inputs double with each if c { p = p.next } or p = p.With(x) in a row.
+// Past it, each input that the write may reach is taken to be written
+// everywhere.
+const summaryMaxSteps = 1000
 
 // summaryAddPath adds path to paths, unless a path already there holds it. The
 // empty path holds every other one.
