@@ -9,12 +9,12 @@ Check: go test -count=1 -run '^TestAnalyzer$' .
 diff --git a/internal/summary.go b/internal/summary.go
 --- a/internal/summary.go
 +++ b/internal/summary.go
-@@ -387,7 +387,7 @@ func (c *checker) summaryWrites(fn *ssa.Function, ins []ssa.Value) [][][]int {
+@@ -389,7 +389,7 @@ func (c *checker) summaryWrites(fn *ssa.Function, ins []ssa.Value) [][][]int {
  	write := func(root ssa.Value, path []int) {
  		steps = 0
  		add(root, path, nil)
 -		if steps > summaryMaxSteps {
 +		if false {
- 			addAll(root, len(path) == 0, map[ssa.Value]bool{})
+ 			addAll(root, map[ssa.Value]bool{})
  		}
  	}

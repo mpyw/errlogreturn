@@ -149,6 +149,8 @@ func factPath(p []int) string {
 		switch s {
 		case store.Elem:
 			b.WriteString(".[]")
+		case store.Any:
+			b.WriteString(".**")
 		case store.Deref:
 			b.WriteString(".*")
 		default:

@@ -40,6 +40,11 @@ func constIndex(i int64) int { return indexBase - int(i) }
 // is read through it, since the pointer then points elsewhere.
 const Deref = -2
 
+// Any is the last step of a write anywhere below a place, through any number of
+// loaded pointers. The empty path is no such write where the place is a
+// variable: it is a store to the variable alone.
+const Any = 1 << 30
+
 // indexBase is the step of constant index 0. Every step at or below it is a
 // constant index.
 const indexBase = -3
@@ -412,7 +417,7 @@ func (x *Index) clobbers(in ssa.Instruction, root ssa.Value, path []int) bool {
 
 // storeHasDeref reports whether a path goes through a loaded pointer.
 func storeHasDeref(p []int) bool {
-	return slices.Contains(p, Deref)
+	return slices.Contains(p, Deref) || slices.Contains(p, Any)
 }
 
 // callClobbers reports whether the call may write the memory at root and
@@ -445,6 +450,9 @@ func (x *Index) callClobbers(cc *ssa.CallCommon, root ssa.Value, path []int, def
 // one path holds the other, where an element step matches any element.
 func storeOverlap(w, r []int) bool {
 	for i := range min(len(w), len(r)) {
+		if w[i] == Any || r[i] == Any {
+			return true
+		}
 		if w[i] == r[i] {
 			continue
 		}
@@ -467,7 +475,7 @@ func storeReplaces(w, r []int) bool {
 		return false
 	}
 	for i, s := range w {
-		if s == Elem || s != r[i] {
+		if s == Elem || s == Any || s != r[i] {
 			return false
 		}
 	}

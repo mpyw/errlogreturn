@@ -345,13 +345,15 @@ func (c *checker) summaryWrites(fn *ssa.Function, ins []ssa.Value) [][][]int {
 		}
 		if i, ok := alias[root]; ok && len(path) > 0 && path[0] == store.Deref {
 			out[i] = summaryAddPath(out[i], path[1:])
+		} else if ok && len(path) > 0 && path[0] == store.Any {
+			// It is below what the variable points to as well.
+			out[i] = summaryAddPath(out[i], path)
 		}
 	}
 	// addAll takes each input that add could reach from root to be written
-	// everywhere. It enters each value once, as it reads no path. cell tells
-	// that the write may be to the memory root points to itself.
-	var addAll func(root ssa.Value, cell bool, seen map[ssa.Value]bool)
-	addAll = func(root ssa.Value, cell bool, seen map[ssa.Value]bool) {
+	// everywhere. It enters each value once, as it reads no path.
+	var addAll func(root ssa.Value, seen map[ssa.Value]bool)
+	addAll = func(root ssa.Value, seen map[ssa.Value]bool) {
 		if seen[root] {
 			return
 		}
@@ -361,34 +363,34 @@ func (c *checker) summaryWrites(fn *ssa.Function, ins []ssa.Value) [][][]int {
 			i, ok = alias[root]
 		}
 		if ok {
-			out[i] = summaryEverywhere(ins[i], cell || slices.ContainsFunc(out[i], func(p []int) bool { return len(p) == 0 }))
+			out[i] = summaryAddPath(out[i], []int{store.Any})
 			return
 		}
 		if phi, ok := root.(*ssa.Phi); ok {
 			for _, e := range phi.Edges {
 				r, _ := store.Locate(typeutil.Unbox(e))
-				addAll(r, cell, seen)
+				addAll(r, seen)
 			}
 			return
 		}
 		if call, idx, ok := summaryCallResult(root); ok {
 			for _, w := range summaryPointsTo(call, idx) {
 				if r, _ := store.LocateArg(w.Val); r != nil {
-					addAll(r, cell, seen)
+					addAll(r, seen)
 				}
 			}
 			return
 		}
 		if x, ok := summaryAsserted(root); ok {
 			r, _ := store.Locate(x)
-			addAll(r, cell, seen)
+			addAll(r, seen)
 		}
 	}
 	write := func(root ssa.Value, path []int) {
 		steps = 0
 		add(root, path, nil)
 		if steps > summaryMaxSteps {
-			addAll(root, len(path) == 0, map[ssa.Value]bool{})
+			addAll(root, map[ssa.Value]bool{})
 		}
 	}
 	idx := c.walkerIndex(fn)
@@ -529,25 +531,8 @@ const summaryMaxPaths = 8
 // everywhere.
 const summaryMaxSteps = 1000
 
-// summaryEverywhere is the paths of a write anywhere below in. For a pointer to
-// a variable that holds a pointer, such as a closure's capture, the empty path
-// is a store to the variable alone. What the variable points to is then a path
-// of its own, and cell tells whether the variable may be stored to as well.
-func summaryEverywhere(in ssa.Value, cell bool) [][]int {
-	if p, ok := in.Type().Underlying().(*types.Pointer); ok {
-		switch p.Elem().Underlying().(type) {
-		case *types.Pointer, *types.Map, *types.Slice, *types.Chan, *types.Interface:
-			if cell {
-				return [][]int{{}, {store.Deref}}
-			}
-			return [][]int{{store.Deref}}
-		}
-	}
-	return [][]int{{}}
-}
-
 // summaryAddPath adds path to paths, unless a path already there holds it. The
-// empty path holds every other one.
+// empty path holds every other one but store.Any, which goes through pointers.
 func summaryAddPath(paths [][]int, path []int) [][]int {
 	if slices.ContainsFunc(paths, func(p []int) bool { return summaryPrefix(p, path) }) {
 		return paths
@@ -559,14 +544,21 @@ func summaryAddPath(paths [][]int, path []int) [][]int {
 		}
 	}
 	if len(kept) >= summaryMaxPaths {
+		if slices.ContainsFunc(append(kept, path), func(p []int) bool { return slices.Contains(p, store.Any) }) {
+			return [][]int{{store.Any}}
+		}
 		return [][]int{{}}
 	}
 	return append(kept, append([]int{}, path...))
 }
 
-// summaryPrefix reports whether p is a prefix of q.
+// summaryPrefix reports whether p is a prefix of q, or ends in store.Any at a
+// prefix of q.
 func summaryPrefix(p, q []int) bool {
-	return len(p) <= len(q) && slices.Equal(p, q[:len(p)])
+	if n := len(p); n > 0 && p[n-1] == store.Any {
+		return len(q) >= n-1 && slices.Equal(p[:n-1], q[:n-1])
+	}
+	return len(p) <= len(q) && slices.Equal(p, q[:len(p)]) && !slices.Contains(q[len(p):], store.Any)
 }
 
 // summaryOnlyArgument reports whether every use of mi is as an argument of a

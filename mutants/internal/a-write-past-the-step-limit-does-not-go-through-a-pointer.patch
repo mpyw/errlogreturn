@@ -1,0 +1,21 @@
+a write past the step limit does not go through a pointer
+
+The empty path is a store to the memory an input points to, and not to what a pointer held there
+points to. A write past the limit may be either, so it has a step of its own, store.Any. Without it
+the callers that hand over a struct, a slice or a variable that holds the pointer get a false report
+(stepFieldCaller, stepElemCaller and stepCellCaller in testdata/src/wprobe).
+
+Check: go test -count=1 -run '^TestAnalyzer$' .
+
+diff --git a/internal/summary.go b/internal/summary.go
+--- a/internal/summary.go
++++ b/internal/summary.go
+@@ -363,7 +363,7 @@ func (c *checker) summaryWrites(fn *ssa.Function, ins []ssa.Value) [][][]int {
+ 			i, ok = alias[root]
+ 		}
+ 		if ok {
+-			out[i] = summaryAddPath(out[i], []int{store.Any})
++			out[i] = summaryAddPath(out[i], nil)
+ 			return
+ 		}
+ 		if phi, ok := root.(*ssa.Phi); ok {
