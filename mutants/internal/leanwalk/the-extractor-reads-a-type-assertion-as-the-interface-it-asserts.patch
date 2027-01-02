@@ -3,15 +3,14 @@ the extractor reads a type assertion as the interface it asserts
 Check: go test -tags leanmodel -count=1 -run TestWritesAgreesWithLean ./internal/leanwalk
 
 diff --git a/internal/leanwalk/writes_test.go b/internal/leanwalk/writes_test.go
-index 994f1c2f770d..8156cf2045e5 100644
 --- a/internal/leanwalk/writes_test.go
 +++ b/internal/leanwalk/writes_test.go
-@@ -514,7 +514,7 @@
- 				if in.CommaOk {
- 					failf("unexpected %s", in)
+@@ -534,7 +534,7 @@ func writesExtractFunc(w *writesWriter, fn *ssa.Function, base, size int) error
+ 			case *ssa.TypeAssert:
+ 				// With ok, the pointer is an Extract of the tuple.
+ 				if !in.CommaOk {
+-					w.body = append(w.body, map[string]any{"op": "cast", "x": id(in), "a": id(in.X)})
++					ids[in] = id(in.X)
  				}
--				w.body = append(w.body, map[string]any{"op": "cast", "x": id(in), "a": id(in.X)})
-+				ids[in] = id(in.X)
- 			case *ssa.Phi:
- 				var ops []int
- 				for _, e := range in.Edges {
+ 			case *ssa.Extract:
+ 				ta, ok := in.Tuple.(*ssa.TypeAssert)

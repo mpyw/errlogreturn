@@ -323,6 +323,21 @@ func (c *checker) summaryWrites(fn *ssa.Function, ins []ssa.Value) [][][]int {
 			}
 			return
 		}
+		if x, ok := summaryAsserted(root); ok {
+			// Everything below a slice, a map or a channel is its
+			// elements. A caller may hand over a pointer to a struct,
+			// which another case asserts, and none of its fields is
+			// written.
+			if len(path) == 0 {
+				switch root.Type().Underlying().(type) {
+				case *types.Slice, *types.Map, *types.Chan:
+					path = []int{store.Elem}
+				}
+			}
+			r, base := store.Locate(x)
+			add(r, store.Join(base, path), seen)
+			return
+		}
 		if i, ok := alias[root]; ok && len(path) > 0 && path[0] == store.Deref {
 			out[i] = summaryAddPath(out[i], path[1:])
 		}
@@ -380,6 +395,18 @@ func (c *checker) summaryWrites(fn *ssa.Function, ins []ssa.Value) [][][]int {
 		}
 	}
 	return out
+}
+
+// summaryAsserted is the interface that v is asserted out of, when v is the
+// value of an assertion with ok, as in a case of a type switch. An assertion
+// without ok needs no rule here: store.Locate goes through it.
+func summaryAsserted(v ssa.Value) (ssa.Value, bool) {
+	if ex, ok := v.(*ssa.Extract); ok {
+		if ta, ok := ex.Tuple.(*ssa.TypeAssert); ok {
+			return ta.X, true
+		}
+	}
+	return nil, false
 }
 
 // summaryCallResult reports the call that v is a result of, and which result.

@@ -298,3 +298,293 @@ func ptrStoreCaller() error {
 	ptrStoreW(&t)
 	return t.err
 }
+
+// a pointer asserted with ok: the value is an Extract of the assertion's tuple.
+func okW(a any) { // want okW:`^writes p0\.0$`
+	if t, ok := a.(*T); ok {
+		t.err = nil
+	}
+}
+
+func okCaller() error {
+	var t T
+	t.err = do()
+	log.Println(t.err)
+	okW(&t)
+	return t.err
+}
+
+// a type switch is a chain of assertions with ok.
+func switchW(a any) { // want switchW:`^writes p0\.0$`
+	switch t := a.(type) {
+	case *U:
+		t.err = nil
+	case *T:
+		t.err = nil
+	}
+}
+
+type U struct{ err error }
+
+func switchCaller() error {
+	var t T
+	t.err = do()
+	log.Println(t.err)
+	switchW(&t)
+	return t.err
+}
+
+// an interface asserted to another interface, and that to a pointer.
+func (t *T) mark() {}
+
+type marker interface{ mark() }
+
+func okIfaceW(a any) { // want okIfaceW:`^writes p0\.0$`
+	if m, ok := a.(marker); ok {
+		if t, ok := m.(*T); ok {
+			t.err = nil
+		}
+	}
+}
+
+func okIfaceCaller() error {
+	var t T
+	t.err = do()
+	log.Println(t.err)
+	okIfaceW(&t)
+	return t.err
+}
+
+// asserted out of a merge, and handed on to a function that writes.
+func okPhiW(a, b any) { // want okPhiW:`^writes p0\.0, writes p1\.0$`
+	x := a
+	if c() {
+		x = b
+	}
+	if t, ok := x.(*T); ok {
+		directW(t)
+	}
+}
+
+func okPhiCaller() error {
+	var t, u T
+	t.err = do()
+	log.Println(t.err)
+	okPhiW(&u, &t)
+	return t.err
+}
+
+// a closure writes through the pointer. The capture stores it in a variable,
+// which loses it, as it does without ok.
+func okCaptureW(a any) { // want okCaptureW:`^writes p0$`
+	if t, ok := a.(*T); ok {
+		func() { t.err = nil }()
+	}
+}
+
+func okCaptureCaller() error {
+	var t T
+	t.err = do()
+	log.Println(t.err)
+	okCaptureW(&t)
+	return t.err
+}
+
+// control: a write to a field the caller does not read.
+func okNextW(a any) { // want okNextW:`^writes p0\.1$`
+	if t, ok := a.(*T); ok {
+		t.next = nil
+	}
+}
+
+func okNextCaller() error {
+	var t T
+	t.err = do()
+	log.Println(t.err) // want `error is logged here`
+	okNextW(&t)
+	return t.err
+}
+
+// control: a struct asserted out of an interface is a copy.
+func okCopyW(a any) {
+	if t, ok := a.(T); ok {
+		t.err = nil
+		log.Println(t.next)
+	}
+}
+
+func okCopyCaller() error {
+	var t T
+	t.err = do()
+	log.Println(t.err) // want `error is logged here`
+	okCopyW(t)
+	return t.err
+}
+
+// control: an interface that holds a *T holds no *U, so these are two errors.
+// store.Locate stops at an assertion with ok to tell them apart.
+func okTwoTypes(a any) error { // want okTwoTypes:`^carries nothing$`
+	if t, ok := a.(*T); ok {
+		log.Println(t.err)
+	}
+	if u, ok := a.(*U); ok {
+		return u.err
+	}
+	return nil
+}
+
+// A write through a pointer loaded from memory may reach each variable whose
+// address is stored. So this misses a true report, as it does when okStepW
+// asserts without ok or takes a *T.
+func okStepW(a any) { // want okStepW:`^writes p0\.1\.\*\.1$`
+	if t, ok := a.(*T); ok {
+		t.next.next = nil
+	}
+}
+
+func okStepStoredCaller(q *struct{ cur *T }, root *T) error { // want okStepStoredCaller:`^writes p0\.0, writes p1\.1\.\*\.1$`
+	t := &T{}
+	q.cur = t
+	t.err = do()
+	log.Println(t.err)
+	okStepW(root)
+	return t.err
+}
+
+// control: the same with no address stored.
+func okStepOwnCaller(root *T) error { // want okStepOwnCaller:`^writes p0\.0, writes p0\.1\.\*\.1$`
+	root.err = do()
+	log.Println(root.err) // want `error is logged here`
+	okStepW(root)
+	return root.err
+}
+
+// control: a slice, a map or a channel that is asserted with ok and lost, as
+// printing it does, is written at its elements. A caller that hands over a
+// pointer to a struct is still reported.
+func okPrintW(a any) { // want okPrintW:`^writes p0\.\[\]$`
+	switch x := a.(type) {
+	case []error:
+		log.Println(x)
+	case map[string]error:
+		log.Println(x)
+	case chan error:
+		log.Println(x)
+	case *T:
+		log.Println(x.next == nil)
+	}
+}
+
+func okPrintCaller() error {
+	var t T
+	t.err = do()
+	log.Println(t.err) // want `error is logged here`
+	okPrintW(&t)
+	return t.err
+}
+
+// control: the same where the slice is cut and merged, or handed to an
+// interface method.
+func okMergeW(a any, w interface{ Write([]byte) (int, error) }) { // want okMergeW:`^writes p0\.\[\]$`
+	var out []error
+	switch x := a.(type) {
+	case []error:
+		out = x[:1]
+	case []byte:
+		_, _ = w.Write(x)
+	}
+	log.Println(out)
+}
+
+func okMergeCaller() error {
+	var t T
+	t.err = do()
+	log.Println(t.err) // want `error is logged here`
+	okMergeW(&t, nil)
+	return t.err
+}
+
+// a closure writes an element of the slice it captures.
+func okElemCaptureW(a any) { // want okElemCaptureW:`^writes p0\.\[\]$`
+	if x, ok := a.([]error); ok {
+		func() { x[0] = nil }()
+	}
+}
+
+func okElemCaptureCaller() error {
+	errs := []error{do()}
+	log.Println(errs[0])
+	okElemCaptureW(errs)
+	return errs[0]
+}
+
+// writes to an element, to a map entry, and to every element.
+func okElemW(a any) { // want okElemW:`^writes p0\.\[0\]$`
+	if x, ok := a.([]error); ok {
+		x[0] = nil
+	}
+}
+
+func okElemCaller() error {
+	errs := []error{do()}
+	log.Println(errs[0])
+	okElemW(errs)
+	return errs[0]
+}
+
+func okMapW(a any, k string) { // want okMapW:`^writes p0\.\[\]$`
+	if m, ok := a.(map[string]error); ok {
+		m[k] = nil
+	}
+}
+
+func okMapCaller() error {
+	m := map[string]error{"x": do()}
+	log.Println(m["x"])
+	okMapW(m, "x")
+	return m["x"]
+}
+
+func okClearW(a any) { // want okClearW:`^writes p0\.\[\]$`
+	if x, ok := a.([]error); ok {
+		clear(x)
+	}
+}
+
+func okClearCaller() error {
+	errs := []error{do()}
+	log.Println(errs[0])
+	okClearW(errs)
+	return errs[0]
+}
+
+// a slice handed to a function value, which may write it.
+func okFuncW(a any, f func([]error)) { // want okFuncW:`^writes p0\.\[\]$`
+	if x, ok := a.([]error); ok {
+		f(x)
+	}
+}
+
+func okFuncCaller(f func([]error)) error {
+	errs := []error{do()}
+	log.Println(errs[0])
+	okFuncW(errs, f)
+	return errs[0]
+}
+
+// a value of a named pointer type is a pointer, so all below it is lost.
+type ptrT *T
+
+func okNamedW(a any) { // want okNamedW:`^writes p0$`
+	if x, ok := a.(ptrT); ok {
+		func() { x.err = nil }()
+	}
+}
+
+func okNamedCaller() error {
+	var t T
+	t.err = do()
+	log.Println(t.err)
+	okNamedW(ptrT(&t))
+	return t.err
+}
