@@ -1,0 +1,20 @@
+a deferred write past the step limit replaces nothing
+
+A deferred call replaces what a variable holds only when it writes the whole variable on every path.
+Past the limit store.Any stands for the whole as well. Without that, an error that the deferred call
+clears is reported (stepDeferClosure and stepDeferCall in testdata/src/wprobe).
+
+Check: go test -count=1 -run '^TestAnalyzer$' .
+
+diff --git a/internal/callee.go b/internal/callee.go
+--- a/internal/callee.go
++++ b/internal/callee.go
+@@ -179,7 +179,7 @@ func calleeResliced(v ssa.Value, seen map[ssa.Value]bool) []ssa.Value {
+ // of the input. A write past the limit of the walk has the step store.Any, and
+ // the list then drops the empty path, which that step holds.
+ func calleeWhole(p []int) bool {
+-	return len(p) == 0 || p[0] == store.Any
++	return len(p) == 0
+ }
+ 
+ // calleeClosureWrites lists what a closure may write through the variables it

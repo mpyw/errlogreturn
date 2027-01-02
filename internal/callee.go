@@ -112,7 +112,7 @@ func (c *checker) calleeWrites(cc *ssa.CallCommon) []store.Written {
 			for i, in := range cl.inputs {
 				if i < len(s.writes) {
 					for _, p := range s.writes[i] {
-						must := len(p) == 0 && i < len(s.must) && s.must[i]
+						must := calleeWhole(p) && i < len(s.must) && s.must[i]
 						out = append(out, store.Written{Val: in, Path: p, Must: must})
 					}
 				}
@@ -175,6 +175,13 @@ func calleeResliced(v ssa.Value, seen map[ssa.Value]bool) []ssa.Value {
 	return nil
 }
 
+// calleeWhole reports whether path p of a summary's writes stands for the whole
+// of the input. A write past the limit of the walk has the step store.Any, and
+// the list then drops the empty path, which that step holds.
+func calleeWhole(p []int) bool {
+	return len(p) == 0 || p[0] == store.Any
+}
+
 // calleeClosureWrites lists what a closure may write through the variables it
 // captured, for a closure handed to a call that may run it.
 //
@@ -187,7 +194,7 @@ func (c *checker) calleeClosureWrites(mc *ssa.MakeClosure) []store.Written {
 	for j, b := range mc.Bindings {
 		if i := len(fn.Params) + j; i < len(s.writes) {
 			for _, p := range s.writes[i] {
-				must := len(p) == 0 && i < len(s.must) && s.must[i]
+				must := calleeWhole(p) && i < len(s.must) && s.must[i]
 				out = append(out, store.Written{Val: b, Path: p, Must: must})
 			}
 		}

@@ -1354,3 +1354,273 @@ func stepBothCaller() error {
 	stepBothOuterW(&l)
 	return b.err
 }
+
+func (*stepNode) Error() string { return "" }
+
+func stepDo() *stepNode { return &stepNode{} }
+
+// A deferred closure writes past the limit and then clears the result.
+func stepDeferClosure() (err *stepNode) {
+	defer func() {
+		q := err
+		if c() {
+			q = q.next
+		}
+		if c() {
+			q = q.next
+		}
+		if c() {
+			q = q.next
+		}
+		if c() {
+			q = q.next
+		}
+		if c() {
+			q = q.next
+		}
+		if c() {
+			q = q.next
+		}
+		if c() {
+			q = q.next
+		}
+		if c() {
+			q = q.next
+		}
+		if c() {
+			q = q.next
+		}
+		if c() {
+			q = q.next
+		}
+		if c() {
+			q = q.next
+		}
+		if c() {
+			q = q.next
+		}
+		if c() {
+			q = q.next
+		}
+		if c() {
+			q = q.next
+		}
+		if c() {
+			q = q.next
+		}
+		if c() {
+			q = q.next
+		}
+		if c() {
+			q = q.next
+		}
+		if c() {
+			q = q.next
+		}
+		if c() {
+			q = q.next
+		}
+		if c() {
+			q = q.next
+		}
+		if c() {
+			q = q.next
+		}
+		if c() {
+			q = q.next
+		}
+		if c() {
+			q = q.next
+		}
+		if c() {
+			q = q.next
+		}
+		if c() {
+			q = q.next
+		}
+		if c() {
+			q = q.next
+		}
+		if c() {
+			q = q.next
+		}
+		if c() {
+			q = q.next
+		}
+		if c() {
+			q = q.next
+		}
+		if c() {
+			q = q.next
+		}
+		if c() {
+			q = q.next
+		}
+		if c() {
+			q = q.next
+		}
+		if c() {
+			q = q.next
+		}
+		if c() {
+			q = q.next
+		}
+		if c() {
+			q = q.next
+		}
+		if c() {
+			q = q.next
+		}
+		if c() {
+			q = q.next
+		}
+		if c() {
+			q = q.next
+		}
+		if c() {
+			q = q.next
+		}
+		if c() {
+			q = q.next
+		}
+		q.err = nil
+		err = nil
+	}()
+	err = stepDo()
+	log.Println(err)
+	return err
+}
+
+// A deferred call does the same.
+func stepClearW(pp **stepNode) { // want stepClearW:`^writes p0\.\*\*$`
+	q := *pp
+	if c() {
+		q = q.next
+	}
+	if c() {
+		q = q.next
+	}
+	if c() {
+		q = q.next
+	}
+	if c() {
+		q = q.next
+	}
+	if c() {
+		q = q.next
+	}
+	if c() {
+		q = q.next
+	}
+	if c() {
+		q = q.next
+	}
+	if c() {
+		q = q.next
+	}
+	if c() {
+		q = q.next
+	}
+	if c() {
+		q = q.next
+	}
+	if c() {
+		q = q.next
+	}
+	if c() {
+		q = q.next
+	}
+	if c() {
+		q = q.next
+	}
+	if c() {
+		q = q.next
+	}
+	if c() {
+		q = q.next
+	}
+	if c() {
+		q = q.next
+	}
+	if c() {
+		q = q.next
+	}
+	if c() {
+		q = q.next
+	}
+	if c() {
+		q = q.next
+	}
+	if c() {
+		q = q.next
+	}
+	if c() {
+		q = q.next
+	}
+	if c() {
+		q = q.next
+	}
+	if c() {
+		q = q.next
+	}
+	if c() {
+		q = q.next
+	}
+	if c() {
+		q = q.next
+	}
+	if c() {
+		q = q.next
+	}
+	if c() {
+		q = q.next
+	}
+	if c() {
+		q = q.next
+	}
+	if c() {
+		q = q.next
+	}
+	if c() {
+		q = q.next
+	}
+	if c() {
+		q = q.next
+	}
+	if c() {
+		q = q.next
+	}
+	if c() {
+		q = q.next
+	}
+	if c() {
+		q = q.next
+	}
+	if c() {
+		q = q.next
+	}
+	if c() {
+		q = q.next
+	}
+	if c() {
+		q = q.next
+	}
+	if c() {
+		q = q.next
+	}
+	if c() {
+		q = q.next
+	}
+	if c() {
+		q = q.next
+	}
+	q.err = nil
+	*pp = nil
+}
+
+func stepDeferCall() (err *stepNode) {
+	defer stepClearW(&err)
+	err = stepDo()
+	log.Println(err)
+	return err
+}
