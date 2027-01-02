@@ -91,7 +91,7 @@ func (c *checker) calleeWrites(cc *ssa.CallCommon) []store.Written {
 			}
 		case "append":
 			var out []store.Written
-			for _, s := range calleeResliced(cl.inputs[0], nil) {
+			for _, s := range calleeResliced(cl.inputs[0], map[ssa.Value]bool{}) {
 				out = append(out, store.Written{Val: s, Path: []int{store.Elem}})
 			}
 			return out
@@ -139,7 +139,11 @@ func (c *checker) calleeWrites(cc *ssa.CallCommon) []store.Written {
 // that appends to out := s[:0]. Elements of s past the bound are overwritten.
 // An append to a slice that was not cut writes past its length, which nothing
 // that holds the slice reads.
-func calleeResliced(v ssa.Value, seen []ssa.Value) []ssa.Value {
+//
+// Each φ-node is entered once for the whole walk, not once for each path to it.
+// The paths double with each if c { b = append(b, x) } in a row, and what a
+// φ-node adds to the list is the same on all of them.
+func calleeResliced(v ssa.Value, seen map[ssa.Value]bool) []ssa.Value {
 	switch x := v.(type) {
 	case *ssa.Slice:
 		// make with a constant capacity is a slice of a new array.
@@ -158,10 +162,10 @@ func calleeResliced(v ssa.Value, seen []ssa.Value) []ssa.Value {
 			return calleeResliced(x.Call.Args[0], seen)
 		}
 	case *ssa.Phi:
-		if slices.Contains(seen, v) {
+		if seen[v] {
 			return nil
 		}
-		seen = append(seen[:len(seen):len(seen)], v)
+		seen[v] = true
 		var out []ssa.Value
 		for _, e := range x.Edges {
 			out = append(out, calleeResliced(e, seen)...)
