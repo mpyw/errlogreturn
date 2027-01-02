@@ -1,0 +1,20 @@
+a write past the step limit is dropped
+
+The walk back to the inputs ends at summaryMaxSteps. Each input that the write may reach then counts
+as written everywhere. Without that, the few ways followed by then count as all, and a write that
+the walk did not get to is missed (stepSwapW in testdata/src/wprobe).
+
+Check: go test -count=1 -run '^TestAnalyzer$' .
+
+diff --git a/internal/summary.go b/internal/summary.go
+--- a/internal/summary.go
++++ b/internal/summary.go
+@@ -389,7 +389,7 @@ func (c *checker) summaryWrites(fn *ssa.Function, ins []ssa.Value) [][][]int {
+ 	write := func(root ssa.Value, path []int) {
+ 		steps = 0
+ 		add(root, path, nil)
+-		if steps > summaryMaxSteps {
++		if false {
+ 			addAll(root, map[ssa.Value]bool{})
+ 		}
+ 	}
