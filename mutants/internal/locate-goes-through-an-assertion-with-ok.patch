@@ -1,0 +1,22 @@
+store.Locate goes through an assertion with ok
+
+Two cases of a type switch would then read one error (okTwoTypes in testdata/src/wprobe).
+
+Check: go test -count=1 -run '^TestAnalyzer$' .
+
+diff --git a/internal/store/store.go b/internal/store/store.go
+--- a/internal/store/store.go
++++ b/internal/store/store.go
+@@ -179,6 +179,12 @@ func Locate(addr ssa.Value) (ssa.Value, []int) {
+ 			// value is an Extract, and a read of a.(*T).err must not
+ 			// match one of a.(*U).err in another case of a type switch.
+ 			addr = x.X
++		case *ssa.Extract:
++			ta, ok := x.Tuple.(*ssa.TypeAssert)
++			if !ok {
++				return storeReverse(addr, rev)
++			}
++			addr = ta.X
+ 		default:
+ 			return storeReverse(addr, rev)
+ 		}

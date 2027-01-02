@@ -1,0 +1,19 @@
+a write through an assertion with ok writes nothing
+
+A pointer asserted with ok points below the interface (testdata/src/wprobe).
+
+Check: go test -count=1 -run '^TestAnalyzer$' .
+
+diff --git a/internal/summary.go b/internal/summary.go
+--- a/internal/summary.go
++++ b/internal/summary.go
+@@ -323,6 +323,9 @@ func (c *checker) summaryWrites(fn *ssa.Function, ins []ssa.Value) [][][]int {
+ 			}
+ 			return
+ 		}
++		if _, ok := summaryAsserted(root); ok {
++			return
++		}
+ 		if x, ok := summaryAsserted(root); ok {
+ 			r, base := store.Locate(x)
+ 			add(r, store.Join(base, path), seen)

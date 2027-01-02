@@ -323,6 +323,11 @@ func (c *checker) summaryWrites(fn *ssa.Function, ins []ssa.Value) [][][]int {
 			}
 			return
 		}
+		if x, ok := summaryAsserted(root); ok {
+			r, base := store.Locate(x)
+			add(r, store.Join(base, path), seen)
+			return
+		}
 		if i, ok := alias[root]; ok && len(path) > 0 && path[0] == store.Deref {
 			out[i] = summaryAddPath(out[i], path[1:])
 		}
@@ -380,6 +385,18 @@ func (c *checker) summaryWrites(fn *ssa.Function, ins []ssa.Value) [][][]int {
 		}
 	}
 	return out
+}
+
+// summaryAsserted is the interface that v is asserted out of, when v is the
+// value of an assertion with ok, as in a case of a type switch. An assertion
+// without ok needs no rule here: store.Locate goes through it.
+func summaryAsserted(v ssa.Value) (ssa.Value, bool) {
+	if ex, ok := v.(*ssa.Extract); ok {
+		if ta, ok := ex.Tuple.(*ssa.TypeAssert); ok {
+			return ta.X, true
+		}
+	}
+	return nil, false
 }
 
 // summaryCallResult reports the call that v is a result of, and which result.

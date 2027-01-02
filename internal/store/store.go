@@ -175,8 +175,9 @@ func Locate(addr ssa.Value) (ssa.Value, []int) {
 			addr = x.X
 		case *ssa.TypeAssert:
 			// A pointer asserted out of an interface is the pointer
-			// that was put in. An assertion with ok is a tuple, and an
-			// address is never one.
+			// that was put in. An assertion with ok ends the path: its
+			// value is an Extract, and a read of a.(*T).err must not
+			// match one of a.(*U).err in another case of a type switch.
 			addr = x.X
 		default:
 			return storeReverse(addr, rev)
