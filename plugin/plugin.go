@@ -48,7 +48,7 @@ func (p *pluginAnalyzer) BuildAnalyzers() ([]*analysis.Analyzer, error) {
 	return []*analysis.Analyzer{p.analyzer}, nil
 }
 
-// GetLoadMode asks for type information, which buildssa needs.
+// GetLoadMode asks for type information, which the SSA build needs.
 func (*pluginAnalyzer) GetLoadMode() string {
 	return register.LoadModeTypesInfo
 }

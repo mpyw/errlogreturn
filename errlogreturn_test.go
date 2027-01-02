@@ -1,8 +1,11 @@
 package errlogreturn_test
 
 import (
+	"encoding/gob"
+	"io"
 	"testing"
 
+	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/analysis/analysistest"
 
 	"github.com/mpyw/errlogreturn"
@@ -20,4 +23,18 @@ func TestSinksFlag(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = errlogreturn.Analyzer.Flags.Set("sinks", "") })
 	facttest.Run(t, analysistest.TestData(), errlogreturn.Analyzer, "sinkflag")
+}
+
+// TestFactTypes checks what a driver needs of each fact type before it can
+// carry one to another package: a valid declaration, and a value gob encodes.
+func TestFactTypes(t *testing.T) {
+	if err := analysis.Validate([]*analysis.Analyzer{errlogreturn.Analyzer}); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range errlogreturn.Analyzer.FactTypes {
+		f.AFact()
+		if err := gob.NewEncoder(io.Discard).Encode(f); err != nil {
+			t.Errorf("%T: %v", f, err)
+		}
+	}
 }
