@@ -22,17 +22,17 @@ import (
 	"slices"
 
 	"golang.org/x/tools/go/analysis"
-	"golang.org/x/tools/go/analysis/passes/buildssa"
 	"golang.org/x/tools/go/analysis/passes/ctrlflow"
 	"golang.org/x/tools/go/analysis/passes/inspect"
 	"golang.org/x/tools/go/ast/inspector"
 	"golang.org/x/tools/go/ssa"
 
+	"github.com/mpyw/errlogreturn/internal/srcssa"
 	"github.com/mpyw/errlogreturn/internal/typeutil"
 )
 
 // ErrRunWithoutSSA is returned by Run when the pass carries no ctrlflow
-// result, which buildssa reads to build the SSA. It means the analyzer was
+// result, which the SSA is built with. It means the analyzer was
 // registered without its requirement.
 var ErrRunWithoutSSA = errors.New("errlogreturn: ctrlflow result missing")
 
@@ -42,28 +42,24 @@ var ErrRunWithoutInspector = errors.New("errlogreturn: inspect result missing")
 
 // Run analyzes one package.
 func Run(pass *analysis.Pass, cfg Config) (any, error) {
-	if _, ok := pass.ResultOf[ctrlflow.Analyzer].(*ctrlflow.CFGs); !ok {
+	cfgs, ok := pass.ResultOf[ctrlflow.Analyzer].(*ctrlflow.CFGs)
+	if !ok {
 		return nil, ErrRunWithoutSSA
 	}
 	insp, ok := pass.ResultOf[inspect.Analyzer].(*inspector.Inspector)
 	if !ok {
 		return nil, ErrRunWithoutInspector
 	}
-	result, err := buildssa.Analyzer.Run(pass)
-	if err != nil {
-		return nil, err
-	}
-	info := result.(*buildssa.SSA)
 	c := newChecker(pass, insp, cfg)
 	for _, p := range c.directives.Problems() {
 		pass.Report(analysis.Diagnostic{Pos: p.Pos, Message: p.Message})
 	}
 
-	fns := runFuncs(info)
+	fns := srcssa.Build(pass, cfgs)
 	for _, fn := range fns {
 		c.summary(fn)
 	}
-	runExport(c, info)
+	runExport(c, fns)
 	for _, fn := range fns {
 		c.check(fn)
 	}
@@ -76,28 +72,6 @@ func Run(pass *analysis.Pass, cfg Config) (any, error) {
 	return nil, nil
 }
 
-// runFuncs lists every function written in the package, function literals
-// included, in a stable order.
-func runFuncs(info *buildssa.SSA) []*ssa.Function {
-	var out []*ssa.Function
-	seen := make(map[*ssa.Function]bool)
-	var add func(fn *ssa.Function)
-	add = func(fn *ssa.Function) {
-		if seen[fn] {
-			return
-		}
-		seen[fn] = true
-		out = append(out, fn)
-		for _, anon := range fn.AnonFuncs {
-			add(anon)
-		}
-	}
-	for _, fn := range info.SrcFuncs {
-		add(fn)
-	}
-	return out
-}
-
 // runExport publishes the summary of every named function, and the sink
 // declarations that have no body to summarize.
 //
@@ -105,8 +79,8 @@ func runFuncs(info *buildssa.SSA) []*ssa.Function {
 // otherwise. With no fact, a caller in another package takes an error result
 // to carry the error arguments, which is wrong for a helper that translates
 // an error into a sentinel.
-func runExport(c *checker, info *buildssa.SSA) {
-	for _, fn := range info.SrcFuncs {
+func runExport(c *checker, fns []*ssa.Function) {
+	for _, fn := range fns {
 		obj, ok := fn.Object().(*types.Func)
 		if !ok || obj.Pkg() != c.pass.Pkg {
 			continue
@@ -126,12 +100,13 @@ func runExport(c *checker, info *buildssa.SSA) {
 			f.Must = s.must[:n]
 		}
 		if f.Sink || f.meaningful() || runGuessWrong(fn, f) {
-			c.pass.ExportObjectFact(obj, f)
+			c.factAdd(obj, f)
 		}
 	}
+	c.factExport()
+	// The sinks left are methods of interfaces.
 	for _, obj := range c.directives.Sinks() {
-		var f Fact
-		if !c.pass.ImportObjectFact(obj, &f) {
+		if c.factOf(obj) == nil {
 			c.pass.ExportObjectFact(obj, &Fact{Sink: true})
 		}
 	}

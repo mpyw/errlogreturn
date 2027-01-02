@@ -1,0 +1,19 @@
+a package of an import has no variables
+
+An import is given the functions and variables that the package names, and the builder asks for
+both.
+
+Check: go test -count=1 -run TestBuildAgreesWithBuildssa ./internal/srcssa
+
+diff --git a/internal/srcssa/srcssa.go b/internal/srcssa/srcssa.go
+--- a/internal/srcssa/srcssa.go
++++ b/internal/srcssa/srcssa.go
+@@ -63,7 +63,7 @@
+ 			continue
+ 		}
+ 		switch obj.(type) {
+-		case *types.Func, *types.Var:
++		case *types.Func:
+ 			if named[p] == nil {
+ 				named[p] = make(map[types.Object]bool)
+ 			}

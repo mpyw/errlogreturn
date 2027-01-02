@@ -87,8 +87,8 @@ func (c *checker) userSink(obj *types.Func) bool {
 	if c.directives.Sink(obj) {
 		return true
 	}
-	var f Fact
-	return c.pass.ImportObjectFact(obj, &f) && f.Sink
+	f := c.factOf(obj)
+	return f != nil && f.Sink
 }
 
 // sinkName names the callee that logs, the way a reader would spell it.

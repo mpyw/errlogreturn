@@ -4,7 +4,7 @@ This file records design decisions and implementation details. The short, always
 
 ## Project overview
 
-**errlogreturn** is a Go linter that reports an error that is both logged and returned on one path. It is built on [`go/analysis`](https://pkg.go.dev/golang.org/x/tools/go/analysis) and [`buildssa`](https://pkg.go.dev/golang.org/x/tools/go/analysis/passes/buildssa), which it runs from its `Run` instead of requiring it (see `Analyzer` in `analyzer.go`).
+**errlogreturn** is a Go linter that reports an error that is both logged and returned on one path. It is built on [`go/analysis`](https://pkg.go.dev/golang.org/x/tools/go/analysis) and [`go/ssa`](https://pkg.go.dev/golang.org/x/tools/go/ssa). It builds the SSA in its `Run` instead of requiring `buildssa` (see [Memory](#memory)).
 
 **Every judgement leans toward silence.** A false report teaches people to ignore the linter. A missed one costs a duplicated log line. When a choice has to be made under uncertainty, the rule here is to say nothing.
 
@@ -23,6 +23,8 @@ internal/              the engine: one flat package, one namespace per file
   sink.go              which instructions log, and what
   check.go             the forward path walk from a log call to a return, asking cond what a branch decides and loop where a loop ends
   config.go, fact.go   Config and the exported Fact
+internal/srcssa/       building the SSA of the analyzed package
+internal/facttest/     running the analyzer on fixtures that state its facts, for the tests
 internal/typeutil/     error-type questions, the types.Func behind an SSA function
 internal/known/        what is known about specific libraries
 internal/store/        the write index of a function, by root and path, and reaching writes
@@ -66,7 +68,7 @@ Each function is reduced to a `summary` over its inputs: the parameters, receive
 | `writes[i]` | The paths below input `i` that the function may write | May |
 | `fields` | A result made from memory at a path below an input, where the input itself does not flow | May |
 
-Named functions export their summary as a `Fact`, so a helper in another package is recognized with no configuration. A function literal is summarized in the pass that holds it.
+Named functions export their summary as a `Fact`, so a helper in another package is recognized with no configuration. The facts are grouped in tables (see [Memory](#memory)). A function literal is summarized in the pass that holds it.
 
 A summary that says nothing is still exported when a caller without it would guess otherwise (`runGuessWrong`). With no fact, a caller falls back to `guessCalleeFlow`, which says an error result carries the error arguments. A translator such as `ToPublic(err) error { return ErrInternal }` in another package was reported for that. `Fact.String` renders such a fact as `carries nothing`.
 
@@ -159,12 +161,12 @@ go test ./...    # analysistest over testdata/src
 ```
 
 - `testdata/src/*` are analysistest packages. Stubs for zerolog, zap and logrus live under their import paths there. They are **not** read by the analysis, which describes those packages in `internal/known`, so their bodies can be empty.
-- **Summaries are pinned as facts.** `Fact.String` renders `carries p0→r0, carries p0.1→r0, logs p1, writes p0.1, sink`, and a fixture states what it expects with `// want name:"..."`. A path renders a field by its index, an element as `[]` and a loaded pointer as `*`. Every function with a meaningful summary needs one, or analysistest fails with "unexpected fact". The pattern is a regular expression, so anchor it, as in ``// want f:`^writes p0\.1$` ``, when a longer fact would also match.
+- **Summaries are pinned as facts.** `internal/facttest` runs the fixtures, and spreads the fact tables over the functions they are about. `Fact.String` renders `carries p0→r0, carries p0.1→r0, logs p1, writes p0.1, sink`, and a fixture states what it expects with `// want name:"..."`. A path renders a field by its index, an element as `[]` and a loaded pointer as `*`. Every function with a meaningful summary needs one, or analysistest fails with "unexpected fact". The pattern is a regular expression, so anchor it, as in ``// want f:`^writes p0\.1$` ``, when a longer fact would also match.
 - A report is on the statement's first line, so a `// want` for a multi-line call or a `defer func() {` goes on that line.
 - `paths/paths.go` holds the regressions from the corpus runs: `nextIteration*` and `deferClosureOwnError`. Keep them when touching the path walk.
 - `regress/regress.go` holds what a review found reported wrongly, each beside a case the fix must keep reporting. `recursive/recursive.go` holds the types that overflowed `MayCarry`.
 - `coverage/coverage.go` reaches the less common branches: every logger form, the walk's bounds, conversions. The engine's pure functions have unit tests over SSA built from source (`internal/check_test.go`).
-- **Coverage is held at 99.5% of statements** (`coverage.sh`, run by `test_all.sh`). The statements left are guards no input reaches. They are a sink call with no position (`checkReportable`), and a statement outside the pass or around no call (`checkStmt`). Then a branch with both edges to one block (`checkConditions`), a method of an unnamed interface named by `sinkName`, and `Fact.AFact`. Code no input reaches otherwise is deleted, not excluded.
+- **Coverage is held at 99.5% of statements** (`coverage.sh`, run by `test_all.sh`). The statements left are guards no input reaches. They are a sink call with no position (`checkReportable`), and a statement outside the pass or around no call (`checkStmt`). Then a branch with both edges to one block (`checkConditions`), a method of an unnamed interface named by `sinkName`, and the `AFact` markers. Code no input reaches otherwise is deleted, not excluded.
 
 ### Proofs
 
@@ -178,6 +180,20 @@ The rules that were rejected, and the silences by design, are in the Go tests of
 
 `writes` is a theorem too: a table that the rule keeps covers every path a run writes below an input (`WSys.writes_sound`). A write through a φ-node writes below where each of its edges points, so it is listed. ([#68](https://github.com/mpyw/errlogreturn/issues/68)). A local variable holds the last input stored to it, and a store of another pointer to it loses nothing: the analyzer misses a write through the first of two inputs (`alias_miss`) and through a pointer a cursor steps to (`cursor_miss`), and the proof assumes neither (`aliasOkB`). An interface stored in a local struct is no copy of the input, so a write through it after a load is missed too (`ifaceStore_miss`), and the proof assumes none (`ifaceOkB`). The proof also assumes a φ-node whose edges are rooted at neither a φ-node nor local memory; the analyzer follows a φ-node of φ-nodes too, and stops at one it is already following, so a write through a loop that steps a pointer is missed. The analyzer also misses a write through a call back into a function being summarized that hands it an interface (`iface_miss`), through a pointer a call returns, and through `append`, which the model does not have, each a false report in a caller (#68). Eight FSL specs once held these claims. They are readable at commit 6775fbe, and the roadmap issue lists the claim of each and the theorem that covers it.
 
-Run standalone, the binary holds every analyzed package, dependencies included, in one process. That is what go/analysis does for an analyzer with facts, and it peaked at 19GB on traefik, against 17GB on the first version. Through `go vet -vettool` each package is its own process, and the same run peaked at 2.7GB. The README recommends it for large modules. Filtering facts to exported functions saved almost nothing, since the facts are not what is large.
+### Memory
+
+The analyzer has facts, so a driver runs it on every dependency, and what it does there sets its memory ([#83](https://github.com/mpyw/errlogreturn/issues/83)).
+
+| Rule | Why |
+| --- | --- |
+| The SSA is built in `Run`, and `buildssa` is not required | The checker keeps the result of a required analyzer until the whole run ends |
+| `srcssa.Build` declares only the functions and variables of an import that the package names | `buildssa` declares every member of every direct import, for each package again. On fleet-server that was 4.2GB of the 5.9GB it allocated. `TestBuildAgreesWithBuildssa` holds the two to the same SSA |
+| Facts are in a `FactTable` per type, for its methods, and per package, for its functions | The checker copies the facts of every dependency into each package. On fleet-server 36 thousand facts became 7.5 million entries, and the tables make them 2.5 million |
+| The facts of methods are not in the package's table | Under `go vet` a package fact reaches only the direct importers. A fact about a type goes on to the packages that reach the type through another package (`TestVetMethodOfIndirectImport`) |
+| `check` finds the live blocks (`checkLive`) at the first log call | Few functions log, and it was 95% of the time of `check` |
+
+Limiting how many packages are analyzed at once was tried, and dropped: one run on each of two modules showed no clear change in the peak.
+
+Run standalone, the binary holds every analyzed package, dependencies included, in one process. That is what go/analysis does for an analyzer with facts, and it peaked at 19GB on traefik, against 17GB on the first version. Through `go vet -vettool` each package is its own process, and the same run peaked at 2.7GB. The README recommends it for large modules. Those numbers are from before #83.
 
 Before a release, run the binary over a few real applications with heavy logging, and read every report. The corpus used so far: usememos/memos, pocketbase/pocketbase, gotify/server, woodpecker-ci/woodpecker, caddyserver/caddy, traefik/traefik, grafana/tempo, jaegertracing/jaeger, harness/harness, and `std` with its tests. Every report there that remained after the fixes above was a genuine log-and-return, or a deliberate tracing wrapper in `std`.

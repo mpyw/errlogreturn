@@ -203,8 +203,8 @@ func (c *checker) calleeSummary(cl callee) *summary {
 	if cl.obj == nil {
 		return nil
 	}
-	var f Fact
-	if !c.pass.ImportObjectFact(cl.obj, &f) {
+	f := c.factOf(cl.obj)
+	if f == nil {
 		return nil
 	}
 	return &summary{flows: f.FlowsTo, logs: f.Logs, writes: f.Writes, must: f.Must, fields: f.FieldFlows}

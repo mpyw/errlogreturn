@@ -22,6 +22,7 @@ type checker struct {
 	summaryBook
 	walkerBook
 	checkBook
+	factBook
 }
 
 //declscope:shared

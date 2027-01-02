@@ -1,0 +1,19 @@
+the facts of methods are in the table of the package
+
+The facts of methods are on their type. Under go vet a package fact reaches only the direct
+importers, and a method is called on a value that came through another package.
+
+Check: go test -count=1 -run TestVetMethodOfIndirectImport ./cmd/errlogreturn
+
+diff --git a/internal/fact.go b/internal/fact.go
+--- a/internal/fact.go
++++ b/internal/fact.go
+@@ -77,7 +77,7 @@
+ 	if !ok || types.IsInterface(n) {
+ 		return nil, false
+ 	}
+-	return n.Origin().Obj(), true
++	return nil, true
+ }
+ 
+ // factOf returns the fact about obj, or nil.

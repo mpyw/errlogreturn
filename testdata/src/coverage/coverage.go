@@ -1699,3 +1699,42 @@ func logFieldAfterMerge(err error, ch chan twoErrs, c bool) { // want logFieldAf
 	s.a = err
 	log.Println(s)
 }
+
+// ===== What a condition compares =====
+
+// The capacity of a slice and the length of a string do not change between
+// two tests, so the error is never both logged and returned.
+func logUnderCap(b []byte) error {
+	err := do()
+	if cap(b) > 0 {
+		log.Println(err)
+	}
+	if cap(b) == 0 {
+		return err
+	}
+	return nil
+}
+
+func logUnderLen(s string) error {
+	err := do()
+	if len(s) > 0 {
+		log.Println(err)
+	}
+	if len(s) == 0 {
+		return err
+	}
+	return nil
+}
+
+type point struct{ x, y int }
+
+// A comparison with a zero struct says nothing of an interval.
+func logAtZero(p point) error {
+	err := do()
+	var zero point
+	if p == zero {
+		log.Println(err) // want `error is logged here`
+		return err
+	}
+	return nil
+}

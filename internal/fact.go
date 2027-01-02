@@ -2,6 +2,7 @@ package internal
 
 import (
 	"fmt"
+	"go/types"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,6 +27,118 @@ type Fact struct {
 	// Writes[i] lists the paths below parameter i that the function may
 	// write. An empty path is everything parameter i points to.
 	Writes [][][]int
+}
+
+// FactTable carries the facts of the functions of one package, as a fact of
+// the package, or of the methods of one type, as a fact of the type.
+//
+// A driver copies every fact of a package to each package that depends on it,
+// directly or not. With a fact per function, the x/tools checker held 7.5
+// million of them for fleet-server, from 36 thousand functions (#83). Methods
+// are not in the package's table, since under go vet a package fact reaches
+// only the direct importers, and a method is called from further away.
+type FactTable struct {
+	// Entries is sorted by name.
+	Entries []FactEntry
+}
+
+// FactEntry is the fact of one function or method.
+type FactEntry struct {
+	Name string
+	Fact *Fact
+}
+
+// AFact marks FactTable as an analysis fact.
+func (*FactTable) AFact() {}
+
+// factBook holds the tables the pass exports.
+//
+//declscope:shared
+type factBook struct {
+	// factTables is keyed by the type of the methods, nil for functions.
+	//
+	//declscope:private
+	factTables map[*types.TypeName]*FactTable
+}
+
+// factReceiver is the type that declares the method obj. It is nil for a
+// function, and ok is false for an interface method, whose fact is its own: it
+// is only ever a sink.
+func factReceiver(obj *types.Func) (tn *types.TypeName, ok bool) {
+	recv := obj.Signature().Recv()
+	if recv == nil {
+		return nil, true
+	}
+	t := types.Unalias(recv.Type())
+	if p, ok := t.(*types.Pointer); ok {
+		t = types.Unalias(p.Elem())
+	}
+	n, ok := t.(*types.Named)
+	if !ok || types.IsInterface(n) {
+		return nil, false
+	}
+	return n.Origin().Obj(), true
+}
+
+// factOf returns the fact about obj, or nil.
+//
+//declscope:shared
+func (c *checker) factOf(obj *types.Func) *Fact {
+	tn, ok := factReceiver(obj)
+	if !ok {
+		var f Fact
+		if c.pass.ImportObjectFact(obj, &f) {
+			return &f
+		}
+		return nil
+	}
+	// The table stays empty when there is no fact.
+	var t FactTable
+	if tn != nil {
+		c.pass.ImportObjectFact(tn, &t)
+	} else {
+		c.pass.ImportPackageFact(obj.Pkg(), &t)
+	}
+	i, ok := slices.BinarySearchFunc(t.Entries, obj.Name(), func(e FactEntry, name string) int {
+		return strings.Compare(e.Name, name)
+	})
+	if !ok {
+		return nil
+	}
+	return t.Entries[i].Fact
+}
+
+// factAdd records the fact about obj, a function or a method that has a
+// declaration of its own, for factExport.
+//
+//declscope:shared
+func (c *checker) factAdd(obj *types.Func, f *Fact) {
+	tn, _ := factReceiver(obj)
+	if c.factTables == nil {
+		c.factTables = make(map[*types.TypeName]*FactTable)
+	}
+	t := c.factTables[tn]
+	if t == nil {
+		t = new(FactTable)
+		c.factTables[tn] = t
+	}
+	t.Entries = append(t.Entries, FactEntry{Name: obj.Name(), Fact: f})
+}
+
+// factExport publishes what factAdd recorded.
+//
+//declscope:shared
+func (c *checker) factExport() {
+	for tn, t := range c.factTables {
+		slices.SortStableFunc(t.Entries, func(a, b FactEntry) int {
+			return strings.Compare(a.Name, b.Name)
+		})
+		if tn == nil {
+			c.pass.ExportPackageFact(t)
+		} else {
+			c.pass.ExportObjectFact(tn, t)
+		}
+	}
 }
 
 // factPath renders a written path: a field by its index, an element as [],
