@@ -75,7 +75,9 @@ type writesGen struct {
 	// named.
 	params []writesParam
 	vars   int
-	lines  []string
+	// asserted is the local asserted with ok that the statement being written may use, or "".
+	asserted string
+	lines    []string
 }
 
 func (g *writesGen) pick(n int) bool { return g.r.IntN(100) < n }
@@ -84,12 +86,14 @@ func (g *writesGen) line(depth int, format string, args ...any) {
 	g.lines = append(g.lines, strings.Repeat("\t", depth)+fmt.Sprintf(format, args...))
 }
 
-// ptr is an expression of type *T: a parameter, asserted when it is an interface, and some
-// pointers loaded below it.
+// ptr is an expression of type *T: a parameter, asserted when it is an interface, or the local
+// asserted with ok, and some pointers loaded below it.
 func (g *writesGen) ptr() string {
 	k := g.r.IntN(len(g.params))
 	e := fmt.Sprintf("p%d", k)
-	if g.params[k].iface {
+	if g.asserted != "" && g.pick(60) {
+		e = g.asserted
+	} else if g.params[k].iface {
 		e += ".(*T)"
 	}
 	for g.pick(25) {
@@ -137,8 +141,23 @@ func (g *writesGen) write(depth int, x string) {
 // stmt writes one statement, or a few that go together.
 func (g *writesGen) stmt(depth int) {
 	switch n := g.r.IntN(100); {
-	case n < 48:
+	case n < 38:
 		g.write(depth, g.ptr())
+	case n < 48:
+		// An assertion with ok, and a statement that may use the pointer.
+		e := g.iface()
+		if e == "" {
+			g.write(depth, g.ptr())
+			return
+		}
+		v, outer := fmt.Sprintf("x%d", g.vars), g.asserted
+		g.vars++
+		g.line(depth, "if %s, ok := %s.(*T); ok {", v, e)
+		g.line(depth+1, "_ = %s", v)
+		g.asserted = v
+		g.stmt(depth + 1)
+		g.asserted = outer
+		g.line(depth, "}")
 	case n < 51:
 		g.line(depth, "sinkT = %s", g.ptr())
 	case n < 54:
@@ -295,6 +314,8 @@ type writesWriter struct {
 	body         []map[string]any
 	inputs       []int
 	ifaces       []bool
+	// assertsOk reports that it asserts a pointer with ok.
+	assertsOk bool
 	// callees are the writers it calls, by number in the package.
 	callees  []int
 	number   int
@@ -511,10 +532,21 @@ func writesExtractFunc(w *writesWriter, fn *ssa.Function, base, size int) error 
 				}
 				w.body = append(w.body, map[string]any{"op": "load", "x": id(in), "a": id(in.X)})
 			case *ssa.TypeAssert:
-				if in.CommaOk {
-					failf("unexpected %s", in)
+				// With ok, the pointer is an Extract of the tuple.
+				if !in.CommaOk {
+					w.body = append(w.body, map[string]any{"op": "cast", "x": id(in), "a": id(in.X)})
 				}
-				w.body = append(w.body, map[string]any{"op": "cast", "x": id(in), "a": id(in.X)})
+			case *ssa.Extract:
+				ta, ok := in.Tuple.(*ssa.TypeAssert)
+				if !ok {
+					failf("unexpected %s", in)
+					continue
+				}
+				// Locate stops here and add goes on, as at a φ-node with one edge.
+				if in.Index == 0 {
+					w.assertsOk = true
+					w.body = append(w.body, map[string]any{"op": "phi", "x": id(in), "ops": []int{id(ta.X)}})
+				}
 			case *ssa.Phi:
 				var ops []int
 				for _, e := range in.Edges {
@@ -612,7 +644,8 @@ var writesFloorMins = map[string]int{
 	"clusters whose stored table is closed":                                600,
 	"writers that stored_sound covers":                                     600,
 	"clusters whose stored table is not closed (iface_miss)":               25,
-	"writers with a φ-node of pointers":                                    700,
+	"writers with a φ-node of pointers, and no assertion with ok":          700,
+	"writers with a pointer asserted with ok":                              280,
 	"writers with a variable stored two values (alias_miss, cursor_miss)":  190,
 	"writers with an interface stored in a local struct (ifaceStore_miss)": 100,
 }
@@ -625,8 +658,11 @@ func (f floorCounts) addWrites(c *writesCluster) {
 		f["clusters whose stored table is not closed (iface_miss)"]++
 	}
 	for _, w := range c.writers {
-		if !w.model.NoPhi {
-			f["writers with a φ-node of pointers"]++
+		if !w.model.NoPhi && !w.assertsOk {
+			f["writers with a φ-node of pointers, and no assertion with ok"]++
+		}
+		if w.assertsOk {
+			f["writers with a pointer asserted with ok"]++
 		}
 		if !w.model.AliasOk {
 			f["writers with a variable stored two values (alias_miss, cursor_miss)"]++
