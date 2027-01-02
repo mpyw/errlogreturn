@@ -1624,3 +1624,164 @@ func stepDeferCall() (err *stepNode) {
 	log.Println(err)
 	return err
 }
+
+// The write is through an assertion.
+func stepAssertW(x any) { // want stepAssertW:`^writes p0\.\*\*$`
+	q, ok := x.(*stepBuilder)
+	if !ok {
+		return
+	}
+	r := &stepBuilder{}
+	if c() {
+		q, r = r, q
+	}
+	if c() {
+		q, r = r, q
+	}
+	if c() {
+		q, r = r, q
+	}
+	if c() {
+		q, r = r, q
+	}
+	if c() {
+		q, r = r, q
+	}
+	if c() {
+		q, r = r, q
+	}
+	if c() {
+		q, r = r, q
+	}
+	if c() {
+		q, r = r, q
+	}
+	if c() {
+		q, r = r, q
+	}
+	if c() {
+		q, r = r, q
+	}
+	if c() {
+		q, r = r, q
+	}
+	if c() {
+		q, r = r, q
+	}
+	if c() {
+		q, r = r, q
+	}
+	if c() {
+		q, r = r, q
+	}
+	if c() {
+		q, r = r, q
+	}
+	if c() {
+		q, r = r, q
+	}
+	if c() {
+		q, r = r, q
+	}
+	if c() {
+		q, r = r, q
+	}
+	if c() {
+		q, r = r, q
+	}
+	if c() {
+		q, r = r, q
+	}
+	if c() {
+		q, r = r, q
+	}
+	if c() {
+		q, r = r, q
+	}
+	if c() {
+		q, r = r, q
+	}
+	if c() {
+		q, r = r, q
+	}
+	if c() {
+		q, r = r, q
+	}
+	if c() {
+		q, r = r, q
+	}
+	if c() {
+		q, r = r, q
+	}
+	if c() {
+		q, r = r, q
+	}
+	if c() {
+		q, r = r, q
+	}
+	if c() {
+		q, r = r, q
+	}
+	if c() {
+		q, r = r, q
+	}
+	if c() {
+		q, r = r, q
+	}
+	if c() {
+		q, r = r, q
+	}
+	if c() {
+		q, r = r, q
+	}
+	if c() {
+		q, r = r, q
+	}
+	if c() {
+		q, r = r, q
+	}
+	if c() {
+		q, r = r, q
+	}
+	if c() {
+		q, r = r, q
+	}
+	if c() {
+		q, r = r, q
+	}
+	if c() {
+		q, r = r, q
+	}
+	q.err = nil
+}
+
+func stepAssertCaller() error {
+	b := &stepBuilder{}
+	b.err = do()
+	log.Println(b.err)
+	stepAssertW(b)
+	return b.err
+}
+
+type stepWide struct{ a, b, c, d, e, f, g, h, i stepHolder }
+
+// Writes past the limit at more places than a summary lists.
+func stepWideW(w *stepWide) { // want stepWideW:`^writes p0\.\*\*$`
+	stepFieldW(&w.a)
+	stepFieldW(&w.b)
+	stepFieldW(&w.c)
+	stepFieldW(&w.d)
+	stepFieldW(&w.e)
+	stepFieldW(&w.f)
+	stepFieldW(&w.g)
+	stepFieldW(&w.h)
+	stepFieldW(&w.i)
+}
+
+func stepWideCaller() error {
+	b := &stepBuilder{}
+	b.err = do()
+	log.Println(b.err)
+	stepWideW(&stepWide{i: stepHolder{b}})
+	return b.err
+}
