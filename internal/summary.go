@@ -324,6 +324,16 @@ func (c *checker) summaryWrites(fn *ssa.Function, ins []ssa.Value) [][][]int {
 			return
 		}
 		if x, ok := summaryAsserted(root); ok {
+			// Everything below a slice, a map or a channel is its
+			// elements. A caller may hand over a pointer to a struct,
+			// which another case asserts, and none of its fields is
+			// written.
+			if len(path) == 0 {
+				switch root.Type().Underlying().(type) {
+				case *types.Slice, *types.Map, *types.Chan:
+					path = []int{store.Elem}
+				}
+			}
 			r, base := store.Locate(x)
 			add(r, store.Join(base, path), seen)
 			return

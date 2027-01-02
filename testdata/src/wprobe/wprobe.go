@@ -458,3 +458,133 @@ func okStepOwnCaller(root *T) error { // want okStepOwnCaller:`^writes p0\.0, wr
 	okStepW(root)
 	return root.err
 }
+
+// control: a slice, a map or a channel that is asserted with ok and lost, as
+// printing it does, is written at its elements. A caller that hands over a
+// pointer to a struct is still reported.
+func okPrintW(a any) { // want okPrintW:`^writes p0\.\[\]$`
+	switch x := a.(type) {
+	case []error:
+		log.Println(x)
+	case map[string]error:
+		log.Println(x)
+	case chan error:
+		log.Println(x)
+	case *T:
+		log.Println(x.next == nil)
+	}
+}
+
+func okPrintCaller() error {
+	var t T
+	t.err = do()
+	log.Println(t.err) // want `error is logged here`
+	okPrintW(&t)
+	return t.err
+}
+
+// control: the same where the slice is cut and merged, or handed to an
+// interface method.
+func okMergeW(a any, w interface{ Write([]byte) (int, error) }) { // want okMergeW:`^writes p0\.\[\]$`
+	var out []error
+	switch x := a.(type) {
+	case []error:
+		out = x[:1]
+	case []byte:
+		_, _ = w.Write(x)
+	}
+	log.Println(out)
+}
+
+func okMergeCaller() error {
+	var t T
+	t.err = do()
+	log.Println(t.err) // want `error is logged here`
+	okMergeW(&t, nil)
+	return t.err
+}
+
+// a closure writes an element of the slice it captures.
+func okElemCaptureW(a any) { // want okElemCaptureW:`^writes p0\.\[\]$`
+	if x, ok := a.([]error); ok {
+		func() { x[0] = nil }()
+	}
+}
+
+func okElemCaptureCaller() error {
+	errs := []error{do()}
+	log.Println(errs[0])
+	okElemCaptureW(errs)
+	return errs[0]
+}
+
+// writes to an element, to a map entry, and to every element.
+func okElemW(a any) { // want okElemW:`^writes p0\.\[0\]$`
+	if x, ok := a.([]error); ok {
+		x[0] = nil
+	}
+}
+
+func okElemCaller() error {
+	errs := []error{do()}
+	log.Println(errs[0])
+	okElemW(errs)
+	return errs[0]
+}
+
+func okMapW(a any, k string) { // want okMapW:`^writes p0\.\[\]$`
+	if m, ok := a.(map[string]error); ok {
+		m[k] = nil
+	}
+}
+
+func okMapCaller() error {
+	m := map[string]error{"x": do()}
+	log.Println(m["x"])
+	okMapW(m, "x")
+	return m["x"]
+}
+
+func okClearW(a any) { // want okClearW:`^writes p0\.\[\]$`
+	if x, ok := a.([]error); ok {
+		clear(x)
+	}
+}
+
+func okClearCaller() error {
+	errs := []error{do()}
+	log.Println(errs[0])
+	okClearW(errs)
+	return errs[0]
+}
+
+// a slice handed to a function value, which may write it.
+func okFuncW(a any, f func([]error)) { // want okFuncW:`^writes p0\.\[\]$`
+	if x, ok := a.([]error); ok {
+		f(x)
+	}
+}
+
+func okFuncCaller(f func([]error)) error {
+	errs := []error{do()}
+	log.Println(errs[0])
+	okFuncW(errs, f)
+	return errs[0]
+}
+
+// a value of a named pointer type is a pointer, so all below it is lost.
+type ptrT *T
+
+func okNamedW(a any) { // want okNamedW:`^writes p0$`
+	if x, ok := a.(ptrT); ok {
+		func() { x.err = nil }()
+	}
+}
+
+func okNamedCaller() error {
+	var t T
+	t.err = do()
+	log.Println(t.err)
+	okNamedW(ptrT(&t))
+	return t.err
+}

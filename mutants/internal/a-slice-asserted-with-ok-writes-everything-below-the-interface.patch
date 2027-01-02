@@ -1,0 +1,19 @@
+a slice asserted with ok writes everything below the interface
+
+Only its elements are written, so a caller that hands over a pointer to a struct is still reported
+(okPrintCaller and okMergeCaller in testdata/src/wprobe).
+
+Check: go test -count=1 -run '^TestAnalyzer$' .
+
+diff --git a/internal/summary.go b/internal/summary.go
+--- a/internal/summary.go
++++ b/internal/summary.go
+@@ -331,7 +331,7 @@ func (c *checker) summaryWrites(fn *ssa.Function, ins []ssa.Value) [][][]int {
+ 			if len(path) == 0 {
+ 				switch root.Type().Underlying().(type) {
+ 				case *types.Slice, *types.Map, *types.Chan:
+-					path = []int{store.Elem}
++					path = []int{}
+ 				}
+ 			}
+ 			r, base := store.Locate(x)

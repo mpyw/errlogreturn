@@ -15,5 +15,5 @@ diff --git a/internal/summary.go b/internal/summary.go
 +			return
 +		}
  		if x, ok := summaryAsserted(root); ok {
- 			r, base := store.Locate(x)
- 			add(r, store.Join(base, path), seen)
+ 			// Everything below a slice, a map or a channel is its
+ 			// elements. A caller may hand over a pointer to a struct,
